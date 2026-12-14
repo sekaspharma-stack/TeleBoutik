@@ -1,5 +1,6 @@
-/** Impression thermique best-effort. Le Web Bluetooth ne prend en charge que les imprimantes BLE exposant un service UART connu; les imprimantes Bluetooth classiques (SPP) nécessitent le pont natif Android/iOS. */
-export type PrinterResult = { method: 'native' | 'ble'; deviceName?: string };
+/** Impression thermique best-effort. Le Web Bluetooth ne prend en charge que les imprimantes BLE exposant un service UART connu; les imprimantes Bluetooth classiques (SPP) nécessitent le pont natif Android/iOS ou RawBT sur Android. */
+export type PrinterResult = { method: 'native' | 'ble' | 'rawbt'; deviceName?: string };
+export type ThermalPrintOptions = { compatMode?: boolean };
 
 type NativePrinterBridge = {
   printRawBytes?: (args: { base64: string; widthMm: number; encoding: 'escpos' }) => Promise<unknown> | unknown;
@@ -9,26 +10,45 @@ type BluetoothCharacteristicLike = {
   uuid?: string;
   properties?: { write?: boolean; writeWithoutResponse?: boolean };
   writeValue(value: BufferSource): Promise<void>;
+  writeValueWithResponse?: (value: BufferSource) => Promise<void>;
   writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
 };
-type BluetoothServiceLike = { getCharacteristic(uuid: string): Promise<BluetoothCharacteristicLike>; getCharacteristics?: () => Promise<BluetoothCharacteristicLike[]> };
-type BluetoothServerLike = { getPrimaryService(uuid: string): Promise<BluetoothServiceLike> };
+type BluetoothServiceLike = { uuid?: string; getCharacteristic(uuid: string): Promise<BluetoothCharacteristicLike>; getCharacteristics?: () => Promise<BluetoothCharacteristicLike[]> };
+type BluetoothServerLike = { getPrimaryService(uuid: string): Promise<BluetoothServiceLike>; getPrimaryServices?: () => Promise<BluetoothServiceLike[]> };
 type BluetoothDeviceLike = { name?: string; gatt?: { connect(): Promise<BluetoothServerLike>; connected?: boolean; disconnect(): void } };
 type BluetoothApiLike = { requestDevice(options: { acceptAllDevices?: boolean; filters?: Array<{ services?: string[]; namePrefix?: string }>; optionalServices?: string[] }): Promise<BluetoothDeviceLike> };
 
 declare global { interface Window { teleboutikPrinter?: NativePrinterBridge } }
 
-// UUID candidats décrits dans la référence technique et NUS déjà utilisé par TeleBoutik.
-// Ils ne prouvent pas la compatibilité de la P5_300A : le périphérique doit exposer un service et une caractéristique d'écriture.
+// Services BLE connus des imprimantes thermiques portables (Nordic UART, ISSC/Microchip, POS BLE, HM-10, Jieli, Feasycom...).
 const CANDIDATE_SERVICES = [
-  '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART (déjà pris en charge)
-  '0000ffe0-0000-1000-8000-00805f9b34fb',
-  '0000ff00-0000-1000-8000-00805f9b34fb',
-  '000018f0-0000-1000-8000-00805f9b34fb',
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART (NUS)
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455', // ISSC / Microchip Transparent UART (Xprinter, P5_300A, etc.)
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2', // Service POS BLE standard (MTP, RPP, Gprinter...)
+  '000018f0-0000-1000-8000-00805f9b34fb', // Profil imprimante BLE
+  '0000ffe0-0000-1000-8000-00805f9b34fb', // HM-10 / UART générique
+  '0000fff0-0000-1000-8000-00805f9b34fb', // PT-210 / MTP-II / RPP02N BLE
+  '0000ff00-0000-1000-8000-00805f9b34fb', // UART générique FF00
+  '0000ae30-0000-1000-8000-00805f9b34fb', // Jieli BLE printer
+  '0000ae00-0000-1000-8000-00805f9b34fb', // Jieli UART alt
+  '0000fee7-0000-1000-8000-00805f9b34fb', // Feasycom / POS BLE
 ];
 const CANDIDATE_CHARACTERISTICS = [
   '6e400002-b5a3-f393-e0a9-e50e24dcca9e',
   '6e400003-b5a3-f393-e0a9-e50e24dcca9e',
+  '49535343-8841-43f4-a8d4-ecbe34729bb3',
+  '49535343-1e4d-4bd9-ba61-23c647249616',
+  'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+  '00002af1-0000-1000-8000-00805f9b34fb',
+  '0000ffe1-0000-1000-8000-00805f9b34fb',
+  '0000ffe2-0000-1000-8000-00805f9b34fb',
+  '0000fff2-0000-1000-8000-00805f9b34fb',
+  '0000fff1-0000-1000-8000-00805f9b34fb',
+  '0000ff02-0000-1000-8000-00805f9b34fb',
+  '0000ff01-0000-1000-8000-00805f9b34fb',
+  '0000ae01-0000-1000-8000-00805f9b34fb',
+  '0000ae02-0000-1000-8000-00805f9b34fb',
+  '0000fec7-0000-1000-8000-00805f9b34fb',
 ];
 
 /**
@@ -114,7 +134,16 @@ async function buildLogoRaster(dataUrl: string, widthMm: number): Promise<Uint8A
   }
   return raster;
 }
-async function buildEscPos(text: string, widthMm: number, logoDataUrl?: string): Promise<Uint8Array> {
+async function tryBuildLogoRaster(logoDataUrl: string | undefined, widthMm: number): Promise<Uint8Array> {
+  if (!logoDataUrl) return new Uint8Array();
+  try {
+    return await buildLogoRaster(logoDataUrl, widthMm);
+  } catch {
+    // Repli sans logo : un problème d'image ne doit jamais bloquer le ticket texte.
+    return new Uint8Array();
+  }
+}
+async function buildEscPos(text: string, widthMm: number, logoDataUrl?: string): Promise<{ bytes: Uint8Array; hasLogo: boolean }> {
   const columns = widthMm >= 80 ? 48 : 32;
   const body = asciiSafe(text)
     .replace(/\u00a0/g, ' ')
@@ -125,7 +154,7 @@ async function buildEscPos(text: string, widthMm: number, logoDataUrl?: string):
     .join('\n');
   const encoder = new TextEncoder();
   const content = encoder.encode(body + '\n');
-  const logo = logoDataUrl ? await buildLogoRaster(logoDataUrl, widthMm) : new Uint8Array();
+  const logo = await tryBuildLogoRaster(logoDataUrl, widthMm);
   const bytes = new Uint8Array(2 + (logo.length ? logo.length + 6 : 0) + content.length + END_OF_TICKET.length);
   bytes.set([0x1b, 0x40], 0);
   let offset = 2;
@@ -136,7 +165,7 @@ async function buildEscPos(text: string, widthMm: number, logoDataUrl?: string):
   }
   bytes.set(content, offset);
   bytes.set(END_OF_TICKET, offset + content.length);
-  return bytes;
+  return { bytes, hasLogo: logo.length > 0 };
 }
 /** Données déjà formatées du reçu : une seule source pour l'écran, l'impression système et le thermique. */
 export type ReceiptData = {
@@ -150,6 +179,9 @@ export type ReceiptData = {
   customer: string;
   lines: Array<{ name: string; imei?: string; qty: string; unit: string; total: string }>;
   subtotal: string;
+  discount?: string;
+  taxLabel?: string;
+  tax?: string;
   total: string;
   payments: Array<{ label: string; amount: string }>;
   change: string;
@@ -229,6 +261,8 @@ function layoutReceipt(d: ReceiptData, columns: number, hasLogo: boolean): Seg[]
   }
   rule('-');
   pair('Sous-total :', d.subtotal);
+  if (d.discount) pair('Remise :', `-${d.discount}`);
+  if (d.tax) pair(d.taxLabel || 'TVA :', d.tax);
   const totalLabel = ' TOTAL :', totalValue = a(d.total) + ' ';
   segs.push({ text: totalLabel + ' '.repeat(Math.max(1, columns - totalLabel.length - totalValue.length)) + totalValue, bold: true, reverse: true });
   rule('-');
@@ -256,19 +290,21 @@ export function receiptToText(d: ReceiptData, widthMm = 58, hasLogo = false): st
     .join('\n');
 }
 
-async function buildEscPosFromData(d: ReceiptData, widthMm: number, logoDataUrl?: string): Promise<Uint8Array> {
+async function buildEscPosFromData(d: ReceiptData, widthMm: number, logoDataUrl?: string): Promise<{ bytes: Uint8Array; hasLogo: boolean }> {
   const columns = widthMm >= 80 ? 48 : 32;
   const encoder = new TextEncoder();
   const chunks: number[][] = [[0x1b, 0x40]];
-  if (logoDataUrl) {
-    chunks.push([0x1b, 0x61, 0x01], Array.from(await buildLogoRaster(logoDataUrl, widthMm)), [0x1b, 0x61, 0x00, 0x0a]);
+  const logo = await tryBuildLogoRaster(logoDataUrl, widthMm);
+  const hasLogo = logo.length > 0;
+  if (hasLogo) {
+    chunks.push([0x1b, 0x61, 0x01], Array.from(logo), [0x1b, 0x61, 0x00, 0x0a]);
   }
-  for (const seg of layoutReceipt(d, columns, !!logoDataUrl)) {
+  for (const seg of layoutReceipt(d, columns, hasLogo)) {
     chunks.push([0x1b, 0x61, seg.center ? 1 : 0, 0x1b, 0x45, seg.bold ? 1 : 0, 0x1d, 0x42, seg.reverse ? 1 : 0]);
     chunks.push(Array.from(encoder.encode(seg.text + '\n')));
   }
   chunks.push([0x1b, 0x45, 0x00, 0x1d, 0x42, 0x00, 0x1b, 0x61, 0x00], END_OF_TICKET);
-  return Uint8Array.from(chunks.flat());
+  return { bytes: Uint8Array.from(chunks.flat()), hasLogo };
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -277,18 +313,85 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+export function isAndroidBrowser(): boolean {
+  return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '');
+}
+
+export function isIosDevice(): boolean {
+  return typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+}
+
 export function isDirectThermalAvailable(): boolean {
   if (window.teleboutikPrinter?.printRawBytes || window.teleboutikPrinter?.printText) return true;
   return !!(navigator as Navigator & { bluetooth?: BluetoothApiLike }).bluetooth && window.isSecureContext;
 }
 
-/** Imprime les données extraites du même contenu de reçu affiché par TicketModal. */
-export async function printThermalReceipt(receiptElement: HTMLElement, widthMm: number, data?: ReceiptData): Promise<PrinterResult> {
-  const logo = receiptElement.querySelector('img') as HTMLImageElement | null;
+async function resolveBleWritableCharacteristic(server: BluetoothServerLike, deviceName?: string): Promise<BluetoothCharacteristicLike> {
+  const discoveredServices: BluetoothServiceLike[] = [];
+  for (const serviceUuid of CANDIDATE_SERVICES) {
+    try { discoveredServices.push(await server.getPrimaryService(serviceUuid)); }
+    catch { /* service absent */ }
+  }
+  if (discoveredServices.length === 0 && server.getPrimaryServices) {
+    try { discoveredServices.push(...(await server.getPrimaryServices())); }
+    catch { /* découverte globale non autorisée */ }
+  }
+  if (discoveredServices.length === 0) {
+    throw new Error(
+      `L’imprimante « ${deviceName || 'sélectionnée'} » n’expose aucun service BLE d’impression compatible. ` +
+      'Si c’est une imprimante Bluetooth classique (SPP), utilise le bouton « Via RawBT (Android) » ou « Impression système / PDF ». ' +
+      'Vérifie aussi qu’elle n’est pas déjà connectée à un autre téléphone.'
+    );
+  }
+  for (const service of discoveredServices) {
+    for (const charUuid of CANDIDATE_CHARACTERISTICS) {
+      try {
+        const candidate = await service.getCharacteristic(charUuid);
+        if (candidate.properties?.write || candidate.properties?.writeWithoutResponse || !candidate.properties) return candidate;
+      } catch { /* caractéristique absente */ }
+    }
+    if (service.getCharacteristics) {
+      try {
+        const all = await service.getCharacteristics();
+        const writable = all.find((item) => item.properties?.write) || all.find((item) => item.properties?.writeWithoutResponse);
+        if (writable) return writable;
+      } catch { /* lecture des caractéristiques refusée */ }
+    }
+  }
+  throw new Error('Service Bluetooth détecté, mais aucun canal d’écriture compatible n’a été trouvé sur cette imprimante.');
+}
+
+async function prepareEscPosPayload(receiptElement: HTMLElement, widthMm: number, data?: ReceiptData, options?: ThermalPrintOptions) {
+  const logo = options?.compatMode ? null : (receiptElement.querySelector('img') as HTMLImageElement | null);
   const logoDataUrl = logo?.src?.startsWith('data:image/') ? logo.src : undefined;
-  const text = data ? receiptToText(data, widthMm, !!logoDataUrl) : (receiptElement.innerText || receiptElement.textContent || '');
+  const text = data ? receiptToText(data, widthMm, false) : (receiptElement.innerText || receiptElement.textContent || '');
   if (!text.trim()) throw new Error('Le contenu du reçu est vide.');
-  const bytes = data ? await buildEscPosFromData(data, widthMm, logoDataUrl) : await buildEscPos(text, widthMm, logoDataUrl);
+  const built = data
+    ? await buildEscPosFromData(data, widthMm, logoDataUrl)
+    : await buildEscPos(text, widthMm, logoDataUrl);
+  return { ...built, text };
+}
+
+/** Imprime via l'application Android RawBT (idéal pour les imprimantes Bluetooth Classiques SPP non BLE). */
+export async function printViaRawBt(receiptElement: HTMLElement, widthMm: number, data?: ReceiptData, options?: ThermalPrintOptions): Promise<PrinterResult> {
+  const { bytes } = await prepareEscPosPayload(receiptElement, widthMm, data, options);
+  const link = document.createElement('a');
+  link.href = `rawbt:base64,${toBase64(bytes)}`;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  setTimeout(() => link.remove(), 1000);
+  return { method: 'rawbt' };
+}
+
+/** Imprime les données extraites du même contenu de reçu affiché par TicketModal. */
+export async function printThermalReceipt(
+  receiptElement: HTMLElement,
+  widthMm: number,
+  data?: ReceiptData,
+  options?: ThermalPrintOptions,
+): Promise<PrinterResult> {
+  const { bytes, hasLogo, text } = await prepareEscPosPayload(receiptElement, widthMm, data, options);
   const bridge = window.teleboutikPrinter;
   if (bridge?.printRawBytes) {
     const response = await bridge.printRawBytes({ base64: toBase64(bytes), widthMm, encoding: 'escpos' });
@@ -302,49 +405,42 @@ export async function printThermalReceipt(receiptElement: HTMLElement, widthMm: 
   }
 
   const bluetooth = (navigator as Navigator & { bluetooth?: BluetoothApiLike }).bluetooth;
-  if (!bluetooth || !window.isSecureContext) {
-    throw new Error('Impression Bluetooth directe indisponible dans ce navigateur. Utilise « Impression système / PDF » ou installe le pont natif compatible avec ton imprimante.');
+  if (!window.isSecureContext) {
+    throw new Error('Le Bluetooth Web exige une connexion sécurisée (HTTPS). Utilise « Impression système / PDF » ou « Via RawBT (Android) ».');
+  }
+  if (!bluetooth) {
+    if (isIosDevice()) {
+      throw new Error('Safari et Chrome sur iPhone/iPad ne prennent pas en charge le Bluetooth Web. Utilise « Facture ½ A4 », « Impression système / PDF » ou « Partager le reçu ».');
+    }
+    throw new Error('Bluetooth Web indisponible sur ce navigateur. Ouvre TeleBoutik dans Google Chrome sur Android (avec Localisation / Appareils à proximité activés), ou utilise « Via RawBT (Android) » / « Impression système / PDF ».');
   }
   let device: BluetoothDeviceLike | undefined;
   try {
-    // L'utilisateur choisit explicitement son périphérique dans le sélecteur Android/Chrome.
-    // acceptAllDevices permet le diagnostic de services inconnus; seuls les UUID listés
-    // peuvent ensuite être interrogés sans erreur de permission GATT.
     device = await bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: CANDIDATE_SERVICES });
-    if (!device.gatt) throw new Error('Ce périphérique ne fournit pas de connexion BLE GATT. Si la P5_300A utilise Bluetooth classique SPP, un pont natif Android est nécessaire.');
+    if (!device.gatt) {
+      throw new Error('Ce périphérique n’expose pas de profil BLE GATT. Sur Android, utilise « Via RawBT (Android) » pour les imprimantes Bluetooth classiques.');
+    }
     const server = await device.gatt.connect();
-    let service: BluetoothServiceLike | undefined;
-    let serviceUsed = '';
-    for (const serviceUuid of CANDIDATE_SERVICES) {
-      try { service = await server.getPrimaryService(serviceUuid); serviceUsed = serviceUuid; break; }
-      catch { /* ce service candidat n'est pas exposé par ce périphérique */ }
-    }
-    if (!service) throw new Error(`Le périphérique « ${device.name || 'sélectionné'} » ne présente aucun service BLE reconnu. Les UUID candidats testés ne sont pas une preuve de compatibilité P5_300A.`);
+    const characteristic = await resolveBleWritableCharacteristic(server, device.name);
 
-    let characteristic: BluetoothCharacteristicLike | undefined;
-    for (const characteristicUuid of CANDIDATE_CHARACTERISTICS) {
-      try {
-        const candidate = await service.getCharacteristic(characteristicUuid);
-        if (candidate.properties?.write || candidate.properties?.writeWithoutResponse || !candidate.properties) { characteristic = candidate; break; }
-      } catch { /* caractéristique candidate absente */ }
-    }
-    if (!characteristic && service.getCharacteristics) {
-      const all = await service.getCharacteristics();
-      characteristic = all.find((item) => item.properties?.write || item.properties?.writeWithoutResponse);
-    }
-    if (!characteristic) throw new Error(`Service BLE ${serviceUsed} trouvé, mais aucune caractéristique d'écriture compatible n'a été détectée.`);
-
-    // Envoi par gros paquets : Chrome négocie automatiquement le MTU avec l'imprimante (jusqu'à 512 octets).
-    // On essaie 180 octets, puis 100, puis 20 (MTU minimal) si l'imprimante refuse. Avec réponse, chaque
-    // écriture est acquittée : aucune pause n'est nécessaire. Sans réponse, une courte pause de 8 ms suffit.
-    const useNoResponse = !!(characteristic.properties?.writeWithoutResponse && characteristic.writeValueWithoutResponse);
-    const pauseMs = useNoResponse ? 8 : 0;
+    // Sur beaucoup de téléphones Android, writeValueWithoutResponse avec de gros paquets perd silencieusement des octets
+    // quand le MTU négocié est à 23 octets (20 octets utiles). On privilégie donc l'écriture acquittée (writeWithResponse / writeValue)
+    // avec paquets prudents; si seul writeWithoutResponse existe ou en mode compatible, on envoie par tranches de 20 octets avec pause.
+    const canAckWrite = !!(characteristic.properties?.write || typeof characteristic.writeValueWithResponse === 'function' || (!characteristic.properties?.writeWithoutResponse && typeof characteristic.writeValue === 'function'));
+    const useAckWrite = !options?.compatMode && canAckWrite;
+    const pauseMs = useAckWrite ? (hasLogo ? 12 : 4) : 25;
     const writeChunk = async (chunk: Uint8Array) => {
       const payload = chunk as unknown as BufferSource;
-      if (useNoResponse) await characteristic!.writeValueWithoutResponse!(payload);
-      else await characteristic!.writeValue(payload);
+      if (useAckWrite) {
+        if (characteristic.writeValueWithResponse) await characteristic.writeValueWithResponse(payload);
+        else await characteristic.writeValue(payload);
+      } else if (characteristic.writeValueWithoutResponse) {
+        await characteristic.writeValueWithoutResponse(payload);
+      } else {
+        await characteristic.writeValue(payload);
+      }
     };
-    const chunkSizes = [180, 100, 20];
+    const chunkSizes = options?.compatMode ? [20] : useAckWrite ? [64, 20] : [20];
     let sizeIndex = 0;
     let offset = 0;
     while (offset < bytes.length) {
@@ -352,40 +448,86 @@ export async function printThermalReceipt(receiptElement: HTMLElement, widthMm: 
       try {
         await writeChunk(chunk);
       } catch (writeError) {
-        // Paquet trop grand pour le MTU réel : on réduit la taille et on renvoie le même morceau.
         if (sizeIndex < chunkSizes.length - 1) { sizeIndex++; continue; }
         throw writeError;
       }
       offset += chunk.length;
       if (pauseMs && offset < bytes.length) await new Promise((resolve) => setTimeout(resolve, pauseMs));
     }
-    // Laisse l'imprimante vider son tampon et finir la dernière ligne avant de fermer la liaison.
-    // Rien n'est envoyé après la commande de fin de ticket : le rouleau s'arrête proprement.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    // Laisse le temps au tampon série de l'imprimante de vider la fin du reçu (surtout avec logo raster).
+    await new Promise((resolve) => setTimeout(resolve, hasLogo ? 2200 : 1200));
     device.gatt.disconnect();
     return { method: 'ble', deviceName: device.name };
   } catch (error) {
     try { device?.gatt?.disconnect(); } catch { /* best effort */ }
     if (error instanceof Error && /cancel|dismiss/i.test(error.name + ' ' + error.message)) throw new Error('Sélection de l’imprimante annulée. Aucun reçu n’a été envoyé.');
+    if (error instanceof Error && /NotFoundError|no bluetooth|adapter|location|permission/i.test(error.name + ' ' + error.message)) {
+      throw new Error('Aucune imprimante détectée. Sur Android : active le Bluetooth ET la Localisation (GPS), autorise « Appareils à proximité » pour Chrome, et déconnecte l’imprimante des autres téléphones.');
+    }
     throw error instanceof Error ? error : new Error('Échec de la connexion ou de l’envoi Bluetooth.');
   }
 }
 
-/** Ouvre la boîte d’impression système avec la même mise en page HTML; ne touche jamais à la vente enregistrée. */
+/** Ouvre la boîte d’impression système (fenêtre popup ou iframe caché si les popups sont bloquées sur mobile). */
 export function printReceiptHtml(receiptElement: HTMLElement, ticketNumber: string, widthMm: number): Promise<void> {
-  const win = window.open('', '_blank', 'popup,width=420,height=700');
-  if (!win) throw new Error('La fenêtre d’impression a été bloquée. Autorise les fenêtres contextuelles puis réessaie.');
   const clone = receiptElement.cloneNode(true) as HTMLElement;
-  clone.removeAttribute('id');
-  win.document.open();
-  win.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reçu ${escapeHtml(ticketNumber)}</title><style>
-    @page{size:${widthMm}mm auto;margin:2mm}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}body{font-family:'Courier New',monospace;font-size:10pt;width:${Math.max(48,widthMm-4)}mm;line-height:1.25}#receipt{border:0!important;border-radius:0!important;padding:0!important;width:100%;font:inherit;color:#000!important;background:#fff!important}#receipt *{box-shadow:none!important}table{width:100%;border-collapse:collapse}td{padding:1px 0;vertical-align:top}.right{text-align:right}.ref{overflow-wrap:anywhere}.sep{border-top:1px dashed #000;margin:4px 0}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-  </style></head><body></body></html>`);
-  const target = win.document.body;
   clone.id = 'receipt';
-  target.appendChild(clone);
-  win.document.close();
-  return waitForPrint(win);
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reçu ${escapeHtml(ticketNumber)}</title><style>
+    @page{size:${widthMm}mm auto;margin:2mm}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}body{font-family:'Courier New',monospace;font-size:10pt;width:${Math.max(48,widthMm-4)}mm;line-height:1.25}#receipt{border:0!important;border-radius:0!important;padding:0!important;width:100%;font:inherit;color:#000!important;background:#fff!important}#receipt *{box-shadow:none!important}table{width:100%;border-collapse:collapse}td{padding:1px 0;vertical-align:top}.right{text-align:right}.ref{overflow-wrap:anywhere}.sep{border-top:1px dashed #000;margin:4px 0}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  </style></head><body>${clone.outerHTML}</body></html>`;
+  return printHtmlDocument(html, 'popup,width=420,height=700');
+}
+
+/** Imprime un document HTML via popup si possible, sinon via un iframe caché (anti-blocage mobile). */
+export function printHtmlDocument(html: string, windowFeatures = 'popup,width=900,height=800'): Promise<void> {
+  const win = window.open('', '_blank', windowFeatures);
+  if (win) {
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    return waitForPrint(win);
+  }
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    frame.style.position = 'fixed';
+    frame.style.right = '0';
+    frame.style.bottom = '0';
+    frame.style.width = '0';
+    frame.style.height = '0';
+    frame.style.border = '0';
+    frame.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(frame);
+    const frameWin = frame.contentWindow;
+    if (!frameWin) {
+      frame.remove();
+      reject(new Error('Impossible d’ouvrir l’impression dans ce navigateur.'));
+      return;
+    }
+    let settled = false;
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      setTimeout(() => frame.remove(), 1000);
+      resolve();
+    };
+    const timer = setTimeout(cleanup, 120000);
+    frameWin.addEventListener('afterprint', cleanup, { once: true });
+    frameWin.document.open();
+    frameWin.document.write(html);
+    frameWin.document.close();
+    setTimeout(() => {
+      try {
+        frameWin.focus();
+        frameWin.print();
+      } catch (err) {
+        clearTimeout(timer);
+        frame.remove();
+        settled = true;
+        reject(err instanceof Error ? err : new Error('Impossible d’ouvrir la boîte d’impression.'));
+      }
+    }, 150);
+  });
 }
 
 /** Lance win.print() et attend la fin de l'impression (ou libère l'interface après 2 min). */
@@ -423,8 +565,6 @@ function waitForPrint(win: Window): Promise<void> {
  * Générée uniquement à partir de ReceiptData : aucune écriture en base, aucun doublon de vente possible.
  */
 export function printReceiptA4Half(data: ReceiptData, logoDataUrl?: string): Promise<void> {
-  const win = window.open('', '_blank', 'popup,width=900,height=800');
-  if (!win) throw new Error('La fenêtre d’impression a été bloquée. Autorise les fenêtres contextuelles puis réessaie.');
   const e = escapeHtml;
   const logo = logoDataUrl && logoDataUrl.startsWith('data:image/') ? logoDataUrl : '';
   const rows = data.lines.map((l) => `<tr><td class="name"><b>${e(l.name)}</b>${l.imei ? `<div class="sub">IMEI : ${e(l.imei)}</div>` : ''}</td><td class="c">${e(l.qty)}</td><td class="r">${e(l.unit)}</td><td class="r"><b>${e(l.total)}</b></td></tr>`).join('');
@@ -434,6 +574,7 @@ export function printReceiptA4Half(data: ReceiptData, logoDataUrl?: string): Pro
     ...((data.details ?? []).map((x) => [x.label, x.value, false] as const)),
   ].filter((x) => x[1]).map((x) => `<div class="kv"><span>${e(String(x[0]))} :</span>${x[2] ? `<b>${e(String(x[1]))}</b>` : `<span>${e(String(x[1]))}</span>`}</div>`).join('');
   const pays = data.payments.map((p) => `<div class="kv"><span>${e(p.label)} :</span><span>${e(p.amount)}</span></div>`).join('');
+  const extraTotals = `${data.discount ? `<div class="kv"><span>Remise :</span><span>-${e(data.discount)}</span></div>` : ''}${data.tax ? `<div class="kv"><span>${e(data.taxLabel || 'TVA :')}</span><span>${e(data.tax)}</span></div>` : ''}`;
   const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Facture ${e(data.ticket)}</title><style>
     @page{size:A4 portrait;margin:0}
     *{box-sizing:border-box}
@@ -471,14 +612,11 @@ export function printReceiptA4Half(data: ReceiptData, logoDataUrl?: string): Pro
     <table><thead><tr><th>LIBELLÉ</th><th class="c">QTÉ</th><th class="r">P.U.</th><th class="r">TOTAL</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="bottom">
       <div><div class="warn">${e(data.warning)}</div></div>
-      <div><div class="kv"><span>Sous-total :</span><b>${e(data.subtotal)}</b></div><div class="total"><span>TOTAL :</span><span>${e(data.total)}</span></div>${pays}${data.change ? `<div class="kv"><b>Rendu :</b><b>= ${e(data.change)}</b></div>` : ''}</div>
+      <div><div class="kv"><span>Sous-total :</span><b>${e(data.subtotal)}</b></div>${extraTotals}<div class="total"><span>TOTAL :</span><span>${e(data.total)}</span></div>${pays}${data.change ? `<div class="kv"><b>Rendu :</b><b>= ${e(data.change)}</b></div>` : ''}</div>
     </div>
     <div class="foot">${e(data.footer)}</div>
   </div></body></html>`;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  return waitForPrint(win);
+  return printHtmlDocument(html, 'popup,width=900,height=800');
 }
 
 function assertBridgeSuccess(response: unknown): void {

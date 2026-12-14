@@ -376,9 +376,12 @@ export default function POSPage() {
                 <p className="flex items-center gap-1 truncate text-xs text-slate-500">
                   <Phone className="h-3 w-3 shrink-0" />{cart.customerPhone || 'Sans numéro'}
                 </p>
-                {cart.customerBalance > 0 && (
+                {(cart.customerDebts.length > 0 || cart.customerBalance > 0) && (
                   <p className="text-xs font-medium text-amber-700">
-                    Solde dû : {formatCurrency(cart.customerBalance, currency, decimals)}
+                    Solde dû :{' '}
+                    {cart.customerDebts.length > 0
+                      ? cart.customerDebts.map((d) => formatCurrency(d.balance, d.currency_code, d.currency_code === 'CDF' ? 0 : 2)).join(' · ')
+                      : formatCurrency(cart.customerBalance, currency, decimals)}
                   </p>
                 )}
               </button>
@@ -614,8 +617,9 @@ export default function POSPage() {
 
       {showCustomerPicker && (
         <CustomerPickerModal
-          onSelect={(c) => {
-            cart.setCustomer(c?.id ?? null, c?.name ?? '', c ? { phone: c.phone, balance: c.outstanding_balance, creditLimit: c.credit_limit } : undefined);
+          storeId={store.id}
+          onSelect={(c, debts) => {
+            cart.setCustomer(c?.id ?? null, c?.name ?? '', c ? { phone: c.phone, balance: c.outstanding_balance, debts, creditLimit: c.credit_limit } : undefined);
             setShowCustomerPicker(false);
           }}
           onClose={() => setShowCustomerPicker(false)}
@@ -800,14 +804,39 @@ function PaymentModal({
 }
 
 function CustomerPickerModal({
+  storeId,
   onSelect,
   onClose,
 }: {
-  onSelect: (customer: Customer | null) => void;
+  storeId: string;
+  onSelect: (customer: Customer | null, debts?: Array<{ currency_code: string; balance: number }>) => void;
   onClose: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [results, setResults] = useState<Customer[]>([]);
+  const [debtsByCustomer, setDebtsByCustomer] = useState<Record<string, Array<{ currency_code: string; balance: number }>>>({});
+
+  useEffect(() => {
+    let alive = true;
+    query<{ customer_id: string; currency_code: string; balance: number }>(
+      `SELECT customer_id, COALESCE(currency_code, 'USD') AS currency_code,
+              SUM(CASE WHEN entry_type = 'payment' THEN -amount ELSE amount END) AS balance
+       FROM customer_debt_ledger
+       WHERE store_id = $1
+       GROUP BY customer_id, COALESCE(currency_code, 'USD')
+       HAVING SUM(CASE WHEN entry_type = 'payment' THEN -amount ELSE amount END) > 0`,
+      [storeId]
+    ).then((debtRows) => {
+      if (!alive) return;
+      const grouped: Record<string, Array<{ currency_code: string; balance: number }>> = {};
+      for (const row of debtRows) {
+        if (!grouped[row.customer_id]) grouped[row.customer_id] = [];
+        grouped[row.customer_id].push({ currency_code: row.currency_code, balance: Number(row.balance || 0) });
+      }
+      setDebtsByCustomer(grouped);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [storeId]);
 
   useEffect(() => {
     let alive = true;
@@ -854,16 +883,26 @@ function CustomerPickerModal({
           </button>
           {results.length === 0 && <p className="px-3 py-2 text-sm text-slate-500">{search.trim() ? 'Aucun client trouvé.' : 'Aucun client enregistré.'}</p>}
           <div className="max-h-64 overflow-y-auto">
-          {results.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => onSelect(c)}
-              className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-primary-50 text-sm"
-            >
-              <p className="font-medium text-slate-800">{c.name}</p>
-              <p className="text-xs text-slate-400">{c.phone || 'Sans numéro'}</p>
-            </button>
-          ))}
+          {results.map((c) => {
+            const debts = debtsByCustomer[c.id] ?? [];
+            return (
+              <button
+                key={c.id}
+                onClick={() => onSelect(c, debts)}
+                className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-primary-50 text-sm flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-800 truncate">{c.name}</p>
+                  <p className="text-xs text-slate-400">{c.phone || 'Sans numéro'}</p>
+                </div>
+                {debts.length > 0 && (
+                  <span className="text-xs font-medium text-amber-700 shrink-0">
+                    {debts.map((d) => formatCurrency(d.balance, d.currency_code, d.currency_code === 'CDF' ? 0 : 2)).join(' · ')}
+                  </span>
+                )}
+              </button>
+            );
+          })}
           </div>
         </div>
       </div>

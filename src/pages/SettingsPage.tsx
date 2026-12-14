@@ -61,7 +61,7 @@ export default function SettingsPage() {
       {tab === 'users' && canManage && (
         <UsersSettings users={users} onReload={loadUsers} currentUser={user} onShowAdd={() => setShowAddUser(true)} onCloseAdd={() => setShowAddUser(false)} showAdd={showAddUser} />
       )}
-      {tab === 'finance' && <FinanceSettings store={store} canEdit={canManage} />}
+      {tab === 'finance' && <FinanceSettings store={store} canEdit={canManage} onSave={updateStore} />}
       {tab === 'backup' && canManage && <div className="card p-4 max-w-2xl space-y-4"><div><h2 className="font-semibold text-slate-800">Sauvegarde chiffrée</h2><p className="text-sm text-slate-500 mt-1">Export complet des tables locales, chiffré AES‑256‑GCM avec une phrase secrète. Garde cette phrase séparément : elle ne peut pas être récupérée si tu la perds.</p></div><div className={`rounded-lg border p-3 text-sm ${isBackupOverdue() ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`} role="status"><p className="font-semibold">Dernière sauvegarde : {describeBackupAge(lastBackup)}</p><p className="text-xs">{lastBackup ? lastBackup.toLocaleString('fr-FR') + ' · ' : ''}Rappel automatique si elle dépasse 24 h (gérant et propriétaire).</p></div><button className="btn-primary" disabled={backupBusy} onClick={() => { setPass1(''); setPass2(''); setPassError(''); setShowPass(true); }}><Download className="w-4 h-4" /> {backupBusy ? 'Chiffrement…' : 'Créer une sauvegarde chiffrée'}</button>{showPass && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Phrase secrète de la sauvegarde"><div className="w-full max-w-sm space-y-3 rounded-xl bg-white p-4"><h3 className="font-semibold text-slate-800">Phrase secrète</h3><p className="text-xs text-slate-500">12 caractères minimum. Écris-la deux fois : une faute de frappe rendrait la sauvegarde impossible à ouvrir.</p><input type="password" autoComplete="new-password" className="input" placeholder="Phrase secrète" value={pass1} onChange={e => setPass1(e.target.value)} /><input type="password" autoComplete="new-password" className="input" placeholder="Confirmer la phrase secrète" value={pass2} onChange={e => setPass2(e.target.value)} />{passError && <p role="alert" className="text-sm text-red-700">{passError}</p>}<div className="flex gap-2 justify-end"><button className="btn-secondary" onClick={() => setShowPass(false)} disabled={backupBusy}>Annuler</button><button className="btn-primary" disabled={backupBusy} onClick={async () => { if (pass1.trim().length < 12) { setPassError('12 caractères minimum.'); return; } if (pass1 !== pass2) { setPassError('Les deux phrases ne sont pas identiques.'); return; } setBackupBusy(true); setPassError(''); try { await exportEncryptedBackup(pass1); setLastBackup(getLastBackupAt()); setShowPass(false); setPass1(''); setPass2(''); window.alert('Sauvegarde chiffrée téléchargée. Conserve-la hors de cet appareil (autre téléphone, e-mail, clé USB).'); } catch (e) { setPassError(e instanceof Error ? e.message : 'Échec de la sauvegarde.'); } finally { setBackupBusy(false); } }}>{backupBusy ? 'Chiffrement…' : 'Sauvegarder'}</button></div></div></div>}<div className="border-t border-slate-200 pt-4"><h3 className="font-medium text-slate-800">Exports opérationnels</h3><p className="text-sm text-slate-500 mb-3">L’export quotidien est à déclencher/télécharger depuis cet écran. Une application navigateur hors ligne ne peut pas garantir un téléchargement automatique si elle est fermée.</p><div className="flex gap-2 flex-wrap"><button className="btn-secondary" onClick={() => void exportDailyBusinessCsv()}><Download className="w-4 h-4" /> Export ventes du jour (CSV)</button><button className="btn-secondary" onClick={() => void exportAuditCsv()}><Download className="w-4 h-4" /> Export journal d’audit (CSV)</button></div></div></div>}
       {user.role === 'owner' && <div className="card p-4 mt-5 max-w-2xl border border-red-200 space-y-3"><div className="flex items-center gap-2 text-red-700 font-semibold"><Database className="w-5 h-5" /> Réinitialisation des données cloud</div><p className="text-sm text-slate-600">Supprime les données opérationnelles hébergées dans Firestore : ventes et lignes, paiements, produits, variantes, IMEI, mouvements et suggestions de stock, clients, fournisseurs, caisse, mobile money/télécom, achats, dépenses, écritures comptables, dettes et relances, garanties, réparations, validations du gérant et métadonnées de sauvegarde. La configuration des boutiques, les comptes utilisateurs, les paramètres (dont le logo) et le journal Audit sont conservés. Les données locales de cet appareil ne sont pas effacées. Les collections nouvelles ou non encore synchronisées sont aussi vérifiées dans le cloud.</p><p className="text-xs text-amber-700 flex gap-2 items-start"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" /> Action irréversible dans le cloud. Vérifie ta sauvegarde avant de continuer.</p><button disabled={resetBusy} className="btn-secondary text-red-700 border-red-300 disabled:opacity-50" onClick={async () => { const answer = window.prompt('Pour confirmer, tape exactement REINITIALISER CLOUD'); if (answer !== 'REINITIALISER CLOUD') return; setResetBusy(true); try { const result = await resetCloudBusinessData(user); await addAuditLog(user, 'cloud_database', 'reset_cloud_business_data', { scope: 'cloud_business_data_only' }, { documents_deleted: result.deleted }); window.alert(`Réinitialisation cloud terminée. ${result.deleted} document(s) supprimé(s) dans ${result.collectionsChecked} collections vérifiées. Les boutiques, comptes, paramètres et le journal Audit ont été conservés. Les données locales de cet appareil restent intactes.`); } catch (error) { window.alert(error instanceof Error ? error.message : 'Échec de la réinitialisation cloud.'); } finally { setResetBusy(false); } }}>{resetBusy ? 'Réinitialisation…' : 'Réinitialiser les données cloud'}</button></div>}
     </div>
@@ -344,13 +344,14 @@ function AddUserModal({ onReload, onClose, currentUser }: { onReload: () => void
   );
 }
 
-function FinanceSettings({ store, canEdit }: { store: StoreType; canEdit: boolean }) {
+function FinanceSettings({ store, canEdit, onSave }: { store: StoreType; canEdit: boolean; onSave: (s: StoreType) => Promise<void> }) {
   const [saleRate, setSaleRate] = useState('');
   const [exchangeRate, setExchangeRate] = useState('');
   const [ratesLoaded, setRatesLoaded] = useState(false);
   const [taxEnabled, setTaxEnabled] = useState(store.tax_enabled);
   const [taxRate, setTaxRate] = useState(store.tax_rate);
   const [saved, setSaved] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -363,15 +364,16 @@ function FinanceSettings({ store, canEdit }: { store: StoreType; canEdit: boolea
   }, []);
 
   const handleSave = async () => {
+    setErrorMsg('');
     const high = Number(saleRate);
     const low = Number(exchangeRate);
     const hasSale = saleRate.trim() !== '';
     const hasExchange = exchangeRate.trim() !== '';
     if (hasSale !== hasExchange || (hasSale && (!Number.isFinite(high) || !Number.isFinite(low) || high <= 0 || low <= 0 || low >= high))) {
-      window.alert('Saisis les deux taux positifs, avec un taux de vente supérieur au taux d’échange, ou laisse les deux champs vides.');
+      setErrorMsg('Saisis les deux taux positifs, avec un taux de vente supérieur au taux d’échange, ou laisse les deux champs vides.');
       return;
     }
-    await execute('UPDATE stores SET tax_enabled = $1, tax_rate = $2 WHERE id = $3', [taxEnabled, taxRate, store.id]);
+    await onSave({ ...store, tax_enabled: taxEnabled, tax_rate: taxRate });
     if (hasSale && hasExchange) {
       await saveSetting('usd_cdf_sale_rate', String(high));
       await saveSetting('usd_cdf_exchange_rate', String(low));
@@ -384,6 +386,7 @@ function FinanceSettings({ store, canEdit }: { store: StoreType; canEdit: boolea
 
   return (
     <div className="card p-4 space-y-3 max-w-2xl">
+      {errorMsg && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{errorMsg}</div>}
       <div className="flex items-center gap-3">
         <label className="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" checked={taxEnabled} onChange={(e) => setTaxEnabled(e.target.checked)} disabled={!canEdit} className="w-5 h-5 rounded text-primary-600" />

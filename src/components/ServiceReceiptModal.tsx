@@ -3,7 +3,7 @@ import { X, Printer, Receipt as ReceiptIcon, FileText } from 'lucide-react';
 import { queryOne } from '../db/localDb';
 import { useAuth } from '../context/AuthContext';
 import { toReceiptData, type ServiceReceiptInput } from '../lib/serviceReceipt';
-import { canShareReceiptNative, printReceiptA4Half, printReceiptHtml, printThermalReceipt, shareReceiptNative } from '../lib/receiptPrinter';
+import { canShareReceiptNative, isAndroidBrowser, printReceiptA4Half, printReceiptHtml, printThermalReceipt, printViaRawBt, shareReceiptNative } from '../lib/receiptPrinter';
 
 /**
  * Reçu d'un service (Unités & Megas, Airtel Money, cartes SIM).
@@ -16,6 +16,7 @@ export default function ServiceReceiptModal({ input, onClose }: { input: Service
   const [rccm, setRccm] = useState('');
   const [ready, setReady] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [compatMode, setCompatMode] = useState(false);
   const [message, setMessage] = useState('');
   const lock = useRef(false);
 
@@ -38,15 +39,18 @@ export default function ServiceReceiptModal({ input, onClose }: { input: Service
   if (!store || !data || !ready) return null;
   const widthMm = Number(store.ticket_width) || 58;
 
-  const run = async (method: 'thermal' | 'a4' | 'system' | 'share') => {
+  const run = async (method: 'thermal' | 'rawbt' | 'a4' | 'system' | 'share') => {
     if (lock.current) return; // verrou synchrone contre le double-clic
     lock.current = true; setPrinting(true); setMessage('');
     try {
       const el = document.getElementById('service-ticket-print');
       if (!el) throw new Error('Le contenu du reçu est introuvable.');
       if (method === 'thermal') {
-        const r = await printThermalReceipt(el, widthMm, data);
+        const r = await printThermalReceipt(el, widthMm, data, { compatMode });
         setMessage(`Commande envoyée${r.deviceName ? ` à « ${r.deviceName} »` : ' à l’imprimante'}. Vérifie la sortie papier.`);
+      } else if (method === 'rawbt') {
+        await printViaRawBt(el, widthMm, data, { compatMode });
+        setMessage('Reçu transmis à l’application RawBT. Vérifie que RawBT est installé et connecté à ton imprimante Bluetooth.');
       } else if (method === 'a4') {
         await printReceiptA4Half(data, logo);
         setMessage('Boîte d’impression ouverte : choisis le format A4. La facture occupe la moitié haute de la feuille. L’opération reste enregistrée.');
@@ -116,9 +120,14 @@ export default function ServiceReceiptModal({ input, onClose }: { input: Service
             <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 13, padding: '4px 0' }}>{data.footer}</div>
           </div>
         </div>
+        <label className="mx-4 mb-2 flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+          <input type="checkbox" checked={compatMode} onChange={(e) => setCompatMode(e.target.checked)} className="rounded border-slate-300" />
+          Mode compatible thermique (sans logo, paquets 20 octets)
+        </label>
         {message && <div className="mx-4 mb-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-700" role="status">{message}</div>}
         <div className="p-4 border-t border-slate-200 flex flex-wrap gap-2 sticky bottom-0 bg-white">
           <button type="button" onClick={() => void run('thermal')} disabled={printing} className="btn-primary flex-1 disabled:opacity-60"><Printer className="w-4 h-4" />{printing ? 'Envoi…' : 'Thermique Bluetooth'}</button>
+          {isAndroidBrowser() && <button type="button" onClick={() => void run('rawbt')} disabled={printing} className="btn-secondary flex-1 disabled:opacity-60" title="Envoyer le ticket ESC/POS via l’application Android RawBT (imprimantes Bluetooth classiques SPP)"><Printer className="w-4 h-4" />Via RawBT (Android)</button>}
           <button type="button" onClick={() => void run('a4')} disabled={printing} className="btn-primary flex-1 disabled:opacity-60" title="Imprimer la facture sur la moitié d’une feuille A4"><FileText className="w-4 h-4" />Facture ½ A4</button>
           <button type="button" onClick={() => void run('system')} disabled={printing} className="btn-secondary flex-1 disabled:opacity-60"><Printer className="w-4 h-4" />Impression système / PDF</button>
           {canShareReceiptNative() && <button type="button" onClick={() => void run('share')} disabled={printing} className="btn-secondary flex-1 disabled:opacity-60"><ReceiptIcon className="w-4 h-4" />Partager le reçu</button>}

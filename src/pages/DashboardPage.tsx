@@ -44,13 +44,15 @@ export default function DashboardPage() {
   const [dailyRevenue, setDailyRevenue] = useState<DayRevenue[]>([]);
   const [paymentBreakdown, setPaymentBreakdown] = useState<PaymentBreakdown[]>([]);
   const [topProducts, setTopProducts] = useState<Array<{ name: string; qty: number; revenue: number }>>([]);
-  const [recentSales, setRecentSales] = useState<Array<{ ticket: string; total: number; date: string }>>([]);
+  const [recentSales, setRecentSales] = useState<Array<{ ticket: string; total: number; currency_code: string; date: string }>>([]);
   const [period, setPeriod] = useState<'yesterday' | 'today' | 'week' | 'month' | 'year' | 'custom'>('today');
   const [chartCurrency, setChartCurrency] = useState<'USD' | 'CDF'>('USD');
   const [customStart, setCustomStart] = useState(lubumbashiDate());
   const [customEnd, setCustomEnd] = useState(lubumbashiDate());
 
   const loadData = useCallback(async () => {
+    if (!store) return;
+    const storeId = store.id;
     const today = lubumbashiDate();
     const monthStart = today.substring(0, 7) + '-01';
     let rangeStart = today; let rangeEnd = today;
@@ -65,8 +67,8 @@ export default function DashboardPage() {
 
     const todayRow = await query<{ total: number; count: number; margin: number }>(
       `SELECT COALESCE(SUM(total), 0) as total, COUNT(*) as count, COALESCE(SUM(total - total_cost), 0) as margin
-       FROM sales WHERE status = 'completed' AND sale_date >= $1 AND sale_date <= $2`,
-      [rangeStartTs, rangeEndTs]
+       FROM sales WHERE store_id = $1 AND status = 'completed' AND sale_date >= $2 AND sale_date <= $3`,
+      [storeId, rangeStartTs, rangeEndTs]
     );
     const soldRow = await query<{ phones: number; items: number }>(
       `SELECT COALESCE(SUM(CASE WHEN p.is_serialized THEN sl.quantity ELSE 0 END), 0) AS phones,
@@ -74,43 +76,46 @@ export default function DashboardPage() {
        FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id
        LEFT JOIN product_variants pv ON pv.id = sl.variant_id
        LEFT JOIN products p ON p.id = pv.product_id
-       WHERE s.status = 'completed' AND s.sale_date >= $1 AND s.sale_date <= $2`, [rangeStartTs, rangeEndTs]
+       WHERE s.store_id = $1 AND s.status = 'completed' AND s.sale_date >= $2 AND s.sale_date <= $3`, [storeId, rangeStartTs, rangeEndTs]
     );
     const collectedRows = await query<{ currency_code: string; total: number }>(
       `SELECT COALESCE(sp.currency_code, s.currency_code, 'USD') AS currency_code,
               COALESCE(SUM(CASE WHEN sp.original_amount > 0 THEN sp.original_amount ELSE sp.amount END), 0) AS total
        FROM sale_payments sp JOIN sales s ON s.id = sp.sale_id
-       WHERE s.status = 'completed' AND s.sale_date >= $1 AND s.sale_date <= $2 AND sp.payment_method NOT IN ('credit','voucher')
-       GROUP BY COALESCE(sp.currency_code, s.currency_code, 'USD')`, [rangeStartTs, rangeEndTs]
+       WHERE s.store_id = $1 AND s.status = 'completed' AND s.sale_date >= $2 AND s.sale_date <= $3 AND sp.payment_method NOT IN ('credit','voucher')
+       GROUP BY COALESCE(sp.currency_code, s.currency_code, 'USD')`, [storeId, rangeStartTs, rangeEndTs]
     );
     const revenueRows = await query<{ currency_code: string; total: number; margin: number }>(
       `SELECT COALESCE(currency_code, 'USD') AS currency_code, COALESCE(SUM(total), 0) AS total, COALESCE(SUM(total - total_cost), 0) AS margin FROM sales
-       WHERE status = 'completed' AND sale_date >= $1 AND sale_date <= $2 GROUP BY COALESCE(currency_code, 'USD')`, [rangeStartTs, rangeEndTs]
+       WHERE store_id = $1 AND status = 'completed' AND sale_date >= $2 AND sale_date <= $3 GROUP BY COALESCE(currency_code, 'USD')`, [storeId, rangeStartTs, rangeEndTs]
     );
     const monthRow = await query<{ total: number; margin: number }>(
       `SELECT COALESCE(SUM(total), 0) as total, COALESCE(SUM(total - total_cost), 0) as margin
-       FROM sales WHERE status = 'completed' AND sale_date >= $1`,
-      [dayStartUtc(monthStart)]
+       FROM sales WHERE store_id = $1 AND status = 'completed' AND sale_date >= $2`,
+      [storeId, dayStartUtc(monthStart)]
     );
     const stockRow = await query<{ value: number }>(
       `SELECT COALESCE(SUM(
-        (SELECT COALESCE(SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END), 0)
-         FROM stock_movements WHERE variant_id = pv.id) * pv.purchase_price
+        CASE WHEN p.is_serialized
+          THEN COALESCE((SELECT SUM(CASE WHEN COALESCE(cost, 0) > 0 THEN cost ELSE pv.purchase_price END) FROM imei_units WHERE variant_id = pv.id AND lifecycle_status = 'in_stock'), 0)
+          ELSE COALESCE((SELECT SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END) FROM stock_movements WHERE variant_id = pv.id), 0) * pv.purchase_price
+        END
       ), 0) as value
-      FROM product_variants pv`
+      FROM product_variants pv JOIN products p ON p.id = pv.product_id`
     );
     const creditRow = await query<{ count: number }>(
-      `SELECT COUNT(*) as count FROM credit_plans WHERE status IN ('active', 'late')`
+      `SELECT COUNT(*) as count FROM credit_plans cp JOIN sales s ON s.id = cp.sale_id WHERE s.store_id = $1 AND cp.status IN ('active', 'late')`,
+      [storeId]
     );
     const lowStockRow = await query<{ count: number }>(
       `SELECT COUNT(*) as count FROM (
-        SELECT pv.id,
-          COALESCE((SELECT SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END) FROM stock_movements WHERE variant_id = pv.id), 0) as qty,
-          (SELECT COUNT(*) FROM imei_units WHERE variant_id = pv.id AND lifecycle_status = 'in_stock') as imei
+        SELECT pv.id
         FROM product_variants pv
-        WHERE COALESCE((SELECT SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END) FROM stock_movements WHERE variant_id = pv.id), 0) <= pv.min_stock
-           OR ((SELECT COUNT(*) FROM imei_units WHERE variant_id = pv.id AND lifecycle_status = 'in_stock') <= pv.min_stock
-               AND EXISTS (SELECT 1 FROM products p WHERE p.id = pv.product_id AND p.is_serialized = true))
+        JOIN products p ON p.id = pv.product_id
+        WHERE CASE WHEN p.is_serialized
+          THEN (SELECT COUNT(*) FROM imei_units WHERE variant_id = pv.id AND lifecycle_status = 'in_stock')
+          ELSE COALESCE((SELECT SUM(CASE WHEN direction='in' THEN quantity ELSE -quantity END) FROM stock_movements WHERE variant_id = pv.id), 0)
+        END <= pv.min_stock
       ) as sub`
     );
 
@@ -135,9 +140,9 @@ export default function DashboardPage() {
 
     const dailyRows = await query<{ date: string; revenue: number; margin: number }>(
       `SELECT ${sqlLocalDate('sale_date')} as date, SUM(total) as revenue, SUM(total - total_cost) as margin
-       FROM sales WHERE status = 'completed' AND sale_date >= $1 AND currency_code = $2
+       FROM sales WHERE store_id = $1 AND status = 'completed' AND sale_date >= $2 AND currency_code = $3
        GROUP BY ${sqlLocalDate('sale_date')} ORDER BY date`,
-      [dayStartUtc(addDaysStr(today, -29)), chartCurrency]
+      [storeId, dayStartUtc(addDaysStr(today, -29)), chartCurrency]
     );
     setDailyRevenue(dailyRows.map((r) => ({
       date: r.date,
@@ -148,34 +153,35 @@ export default function DashboardPage() {
     const payRows = await query<{ method: string; amount: number }>(
       `SELECT payment_method as method, SUM(amount) as amount
        FROM sale_payments sp JOIN sales s ON s.id = sp.sale_id
-       WHERE s.status = 'completed' AND s.sale_date >= $1 AND s.currency_code = $2
+       WHERE s.store_id = $1 AND s.status = 'completed' AND s.sale_date >= $2 AND s.currency_code = $3
        GROUP BY payment_method ORDER BY amount DESC`,
-      [dayStartUtc(monthStart), chartCurrency]
+      [storeId, dayStartUtc(monthStart), chartCurrency]
     );
     setPaymentBreakdown(payRows.map((r) => ({ method: paymentLabel(r.method), amount: r.amount })));
 
     const topRows = await query<{ name: string; qty: number; revenue: number }>(
       `SELECT sl.product_name as name, SUM(sl.quantity) as qty, SUM(sl.line_total) as revenue
        FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id
-       WHERE s.status = 'completed' AND s.sale_date >= $1 AND s.currency_code = $2
+       WHERE s.store_id = $1 AND s.status = 'completed' AND s.sale_date >= $2 AND s.currency_code = $3
        GROUP BY sl.product_name ORDER BY revenue DESC LIMIT 10`,
-      [dayStartUtc(monthStart), chartCurrency]
+      [storeId, dayStartUtc(monthStart), chartCurrency]
     );
     setTopProducts(topRows.map((r) => ({ name: r.name, qty: r.qty, revenue: r.revenue })));
 
-    const recentRows = await query<{ ticket: string; total: number; date: string }>(
-      `SELECT ticket_number as ticket, total, sale_date as date FROM sales
-       WHERE status = 'completed' ORDER BY sale_date DESC LIMIT 10`
+    const recentRows = await query<{ ticket: string; total: number; currency_code: string; date: string }>(
+      `SELECT ticket_number as ticket, total, COALESCE(currency_code, 'USD') as currency_code, sale_date as date FROM sales
+       WHERE store_id = $1 AND status = 'completed' ORDER BY sale_date DESC LIMIT 10`,
+      [storeId]
     );
-    setRecentSales(recentRows.map((r) => ({ ticket: r.ticket, total: r.total, date: r.date })));
-  }, [period, customStart, customEnd, chartCurrency]);
+    setRecentSales(recentRows.map((r) => ({ ticket: r.ticket, total: r.total, currency_code: r.currency_code, date: r.date })));
+  }, [store, period, customStart, customEnd, chartCurrency]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
   if (!user || !store || !kpi) return null;
   const showMargin = canSeeMargin(user.role);
   const currency = store.currency;
-  const decimals = store.currency_decimals;
+  const chartDecimals = chartCurrency === 'CDF' ? 0 : 2;
 
   return (
     <div>
@@ -238,7 +244,7 @@ export default function DashboardPage() {
               <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v: unknown) => { const text = v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? ''); return text.length >= 6 ? text.slice(5) : text; }} />
               <YAxis tick={{ fontSize: 10 }} />
               <Tooltip
-                formatter={(value: number) => formatCurrency(value, currency, decimals)}
+                formatter={(value: number) => formatCurrency(value, chartCurrency, chartDecimals)}
                 labelFormatter={(label: string) => label}
               />
               <Bar dataKey="revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
@@ -255,7 +261,7 @@ export default function DashboardPage() {
                 <Pie data={paymentBreakdown} dataKey="amount" nameKey="method" cx="50%" cy="50%" outerRadius={80} label={(entry) => entry.method}>
                   {paymentBreakdown.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                 </Pie>
-                <Tooltip formatter={(value: number) => formatCurrency(value, currency, decimals)} />
+                <Tooltip formatter={(value: number) => formatCurrency(value, chartCurrency, chartDecimals)} />
               </PieChart>
             </ResponsiveContainer>
           ) : (
@@ -277,7 +283,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="text-right">
                     <span className="text-xs text-slate-400">{p.qty} vendus</span>
-                    <span className="ml-2 font-medium text-slate-800">{formatCurrency(p.revenue, currency, decimals)}</span>
+                    <span className="ml-2 font-medium text-slate-800">{formatCurrency(p.revenue, chartCurrency, chartDecimals)}</span>
                   </div>
                 </div>
               ))}
@@ -291,15 +297,18 @@ export default function DashboardPage() {
           <h3 className="font-semibold text-slate-700 text-sm mb-3">Dernières ventes</h3>
           {recentSales.length > 0 ? (
             <div className="space-y-2">
-              {recentSales.map((s, i) => (
-                <div key={i} className="flex items-center justify-between text-sm border-b border-slate-50 pb-1.5">
-                  <div>
-                    <span className="font-mono text-xs text-slate-500">{s.ticket}</span>
-                    <span className="text-xs text-slate-400 ml-2">{String(s.date ?? '').slice(11, 16)}</span>
+              {recentSales.map((s, i) => {
+                const saleCur = s.currency_code || currency;
+                return (
+                  <div key={i} className="flex items-center justify-between text-sm border-b border-slate-50 pb-1.5">
+                    <div>
+                      <span className="font-mono text-xs text-slate-500">{s.ticket}</span>
+                      <span className="text-xs text-slate-400 ml-2">{String(s.date ?? '').slice(11, 16)}</span>
+                    </div>
+                    <span className="font-medium text-slate-800">{formatCurrency(s.total, saleCur, saleCur === 'CDF' ? 0 : 2)}</span>
                   </div>
-                  <span className="font-medium text-slate-800">{formatCurrency(s.total, currency, decimals)}</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <p className="text-slate-300 text-sm text-center py-8">Aucune vente</p>

@@ -86,6 +86,9 @@ async function upsertSale(recordId: string, data: Sale): Promise<void> {
       sale_id: p.sale_id,
       payment_method: p.payment_method,
       amount: p.amount,
+      currency_code: p.currency_code ?? data.currency_code ?? 'USD',
+      original_amount: p.original_amount ?? p.amount,
+      applied_rate: p.applied_rate ?? 1,
       reference: p.reference ?? null,
     });
   }
@@ -114,6 +117,9 @@ async function upsertSale(recordId: string, data: Sale): Promise<void> {
       movement_type: cm.movement_type,
       payment_method: cm.payment_method,
       amount: cm.amount,
+      currency_code: cm.currency_code ?? data.currency_code ?? 'USD',
+      original_amount: cm.original_amount ?? cm.amount,
+      applied_rate: cm.applied_rate ?? 1,
       direction: cm.direction,
       reference_type: cm.reference_type,
       reference_id: cm.reference_id ?? null,
@@ -336,8 +342,10 @@ export function isSyncing(): boolean {
 export const TABLE_COLLECTIONS: Array<{ table: string; collection: string }> = [
   { table: 'stores', collection: 'stores' },
   { table: 'users', collection: 'app_users' },
+  { table: 'store_memberships', collection: 'store_memberships' },
   { table: 'products', collection: 'products' },
   { table: 'product_variants', collection: 'product_variants' },
+  { table: 'stock_restock_suggestions', collection: 'stock_restock_suggestions' },
   { table: 'imei_units', collection: 'imei_units' },
   { table: 'stock_movements', collection: 'stock_movements' },
   { table: 'customers', collection: 'customers' },
@@ -366,6 +374,11 @@ export const TABLE_COLLECTIONS: Array<{ table: string; collection: string }> = [
   { table: 'purchase_lines', collection: 'purchase_lines' },
   { table: 'inventory_sessions', collection: 'inventory_sessions' },
   { table: 'trade_ins', collection: 'trade_ins' },
+  { table: 'warranty_records', collection: 'warranty_records' },
+  { table: 'repair_records', collection: 'repair_records' },
+  { table: 'customer_debt_ledger', collection: 'customer_debt_ledger' },
+  { table: 'debt_reminders', collection: 'debt_reminders' },
+  { table: 'manager_approvals', collection: 'manager_approvals' },
 ];
 
 const TABLE_BY_NAME = new Map<string, { table: string; collection: string }>(TABLE_COLLECTIONS.map((entry) => [entry.table, entry] as const));
@@ -593,7 +606,7 @@ export async function applyCloudChanges(table: string, changes: CloudDocChange[]
       } catch (error) {
         await tx.query('ROLLBACK TO SAVEPOINT rt_row');
         const message = error instanceof Error ? error.message : String(error);
-        if (/foreign key|violates/i.test(message)) deferred.push(change);
+        if (/foreign key/i.test(message)) deferred.push(change);
         else console.warn(`Temps réel : ligne ${table}/${change.id} ignorée :`, error);
       }
     }

@@ -10,12 +10,32 @@ import LoadingButton from '../components/LoadingButton';
 export default function CustomersPage() {
   const { user, store } = useAuth();
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [debtsByCustomer, setDebtsByCustomer] = useState<Record<string, Array<{ currency_code: string; balance: number }>>>({});
   const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
 
   const load = useCallback(async () => {
-    setCustomers(await query<Customer>('SELECT * FROM customers ORDER BY name'));
-  }, []);
+    if (!store) return;
+    const [customerRows, debtRows] = await Promise.all([
+      query<Customer>('SELECT * FROM customers ORDER BY name'),
+      query<{ customer_id: string; currency_code: string; balance: number }>(
+        `SELECT customer_id, COALESCE(currency_code, 'USD') AS currency_code,
+                SUM(CASE WHEN entry_type = 'payment' THEN -amount ELSE amount END) AS balance
+         FROM customer_debt_ledger
+         WHERE store_id = $1
+         GROUP BY customer_id, COALESCE(currency_code, 'USD')
+         HAVING SUM(CASE WHEN entry_type = 'payment' THEN -amount ELSE amount END) > 0`,
+        [store.id]
+      ),
+    ]);
+    const grouped: Record<string, Array<{ currency_code: string; balance: number }>> = {};
+    for (const row of debtRows) {
+      if (!grouped[row.customer_id]) grouped[row.customer_id] = [];
+      grouped[row.customer_id].push({ currency_code: row.currency_code, balance: Number(row.balance || 0) });
+    }
+    setCustomers(customerRows);
+    setDebtsByCustomer(grouped);
+  }, [store]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -64,24 +84,31 @@ export default function CustomersPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filtered.map((c) => (
-              <tr key={c.id} className="hover:bg-slate-50">
-                <td className="px-4 py-2.5 font-medium text-slate-800">{c.name}</td>
-                <td className="px-4 py-2.5 text-slate-500 flex items-center gap-1">
-                  <Phone className="w-3.5 h-3.5" /> {c.phone || '—'}
-                </td>
-                <td className="px-4 py-2.5 text-right text-slate-600">{formatCurrency(c.credit_limit, currency, decimals)}</td>
-                <td className="px-4 py-2.5 text-right">
-                  {c.outstanding_balance > 0 ? (
-                    <span className="font-medium text-error-600 flex items-center justify-end gap-1">
-                      <Wallet className="w-3.5 h-3.5" /> {formatCurrency(c.outstanding_balance, currency, decimals)}
-                    </span>
-                  ) : (
-                    <span className="text-slate-300">—</span>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {filtered.map((c) => {
+              const debts = debtsByCustomer[c.id] ?? [];
+              const hasDebts = debts.length > 0 || c.outstanding_balance > 0;
+              return (
+                <tr key={c.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-2.5 font-medium text-slate-800">{c.name}</td>
+                  <td className="px-4 py-2.5 text-slate-500 flex items-center gap-1">
+                    <Phone className="w-3.5 h-3.5" /> {c.phone || '—'}
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-slate-600">{formatCurrency(c.credit_limit, currency, decimals)}</td>
+                  <td className="px-4 py-2.5 text-right">
+                    {hasDebts ? (
+                      <span className="font-medium text-error-600 flex items-center justify-end gap-1 flex-wrap">
+                        <Wallet className="w-3.5 h-3.5 shrink-0" />
+                        {debts.length > 0
+                          ? debts.map((d) => formatCurrency(d.balance, d.currency_code, d.currency_code === 'CDF' ? 0 : 2)).join(' · ')
+                          : formatCurrency(c.outstanding_balance, currency, decimals)}
+                      </span>
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
         {filtered.length === 0 && (
@@ -108,12 +135,14 @@ function AddCustomerModal({ onSaved, onClose, currentUser, defaultCreditLimit }:
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [creditLimit, setCreditLimit] = useState(defaultCreditLimit.toString());
+  const [error, setError] = useState('');
 
   const handleSave = async () => {
+    setError('');
     if (!name.trim()) return;
     if (phone.trim()) {
       const dup = await query<Customer>("SELECT * FROM customers WHERE REPLACE(phone, ' ', '') = $1 LIMIT 1", [phone.replace(/\s/g, '')]);
-      if (dup[0]) { window.alert(`Ce numéro existe déjà : ${dup[0].name}.`); return; }
+      if (dup[0]) { setError(`Ce numéro existe déjà : ${dup[0].name}.`); return; }
     }
     await execute(
       'INSERT INTO customers (id, name, phone, credit_limit, outstanding_balance, created_at) VALUES ($1, $2, $3, $4, 0, $5)',
@@ -131,13 +160,14 @@ function AddCustomerModal({ onSaved, onClose, currentUser, defaultCreditLimit }:
           <button onClick={onClose}><X className="w-5 h-5 text-slate-400" /></button>
         </div>
         <div className="p-4 space-y-3">
+          {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">{error}</div>}
           <div>
             <label className="label">Nom (requis)</label>
             <input value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="Moussa Diallo" />
           </div>
           <div>
             <label className="label">Téléphone</label>
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} className="input" placeholder="+225 07 00 00 00" />
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} className="input" placeholder="+243 ..." />
           </div>
           <div>
             <label className="label">Limite de crédit</label>

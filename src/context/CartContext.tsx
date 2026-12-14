@@ -51,6 +51,7 @@ interface CartState {
   /** Détails du client sélectionné, pour l'aperçu dans le panier. */
   customerPhone: string;
   customerBalance: number;
+  customerDebts: Array<{ currency_code: string; balance: number }>;
   customerCreditLimit: number;
   clear: () => void;
   addItem: (product: Product, variant: ProductVariant, imeiUnitId?: string | null, imei1?: string | null) => AddItemResult;
@@ -60,7 +61,7 @@ interface CartState {
   applyWholesalePrice: (key: string) => void;
   updateItemDiscount: (key: string, discount: number) => void;
   setGlobalDiscount: (discount: number) => void;
-  setCustomer: (id: string | null, name: string, details?: { phone?: string; balance?: number; creditLimit?: number }) => void;
+  setCustomer: (id: string | null, name: string, details?: { phone?: string; balance?: number; debts?: Array<{ currency_code: string; balance: number }>; creditLimit?: number }) => void;
   getSubtotal: () => number;
   getTotalDiscount: () => number;
   getTotal: () => number;
@@ -74,9 +75,10 @@ export const useCart = create<CartState>((set, get) => ({
   customerName: '',
   customerPhone: '',
   customerBalance: 0,
+  customerDebts: [],
   customerCreditLimit: 0,
 
-  clear: () => set({ items: [], globalDiscount: 0, customerId: null, customerName: '', customerPhone: '', customerBalance: 0, customerCreditLimit: 0 }),
+  clear: () => set({ items: [], globalDiscount: 0, customerId: null, customerName: '', customerPhone: '', customerBalance: 0, customerDebts: [], customerCreditLimit: 0 }),
 
   addItem: (product, variant, imeiUnitId = null, imei1 = null) => {
     const state = get();
@@ -161,6 +163,7 @@ export const useCart = create<CartState>((set, get) => ({
     customerName: name,
     customerPhone: details?.phone ?? '',
     customerBalance: Number(details?.balance ?? 0) || 0,
+    customerDebts: details?.debts ?? [],
     customerCreditLimit: Number(details?.creditLimit ?? 0) || 0,
   }),
 

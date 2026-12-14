@@ -89,7 +89,7 @@ export async function clearRestockSuggestion(id: string) {
 }
 
 export async function getMarginByProduct(storeId: string, fromDate: string, toDate: string) {
-  return query(`SELECT sl.variant_id,sl.product_name,SUM(sl.quantity) AS quantity,SUM(sl.line_total) AS revenue,SUM(sl.unit_cost*sl.quantity) AS cost,SUM(sl.line_total-sl.unit_cost*sl.quantity) AS margin FROM sale_lines sl JOIN sales s ON s.id=sl.sale_id WHERE s.store_id=$1 AND s.status<>'cancelled' AND s.sale_date::date BETWEEN $2::date AND $3::date GROUP BY sl.variant_id,sl.product_name ORDER BY margin DESC`, [storeId,fromDate,toDate]);
+  return query(`SELECT sl.variant_id,sl.product_name,COALESCE(s.currency_code,'USD') AS currency_code,SUM(sl.quantity) AS quantity,SUM(sl.line_total) AS revenue,SUM(sl.unit_cost*sl.quantity) AS cost,SUM(sl.line_total-sl.unit_cost*sl.quantity) AS margin FROM sale_lines sl JOIN sales s ON s.id=sl.sale_id WHERE s.store_id=$1 AND s.status<>'cancelled' AND s.sale_date::date BETWEEN $2::date AND $3::date GROUP BY sl.variant_id,sl.product_name,COALESCE(s.currency_code,'USD') ORDER BY margin DESC`, [storeId,fromDate,toDate]);
 }
 
 export async function approveSensitiveAction(input: { storeId: string; action: string; targetId?: string | null; requesterId: string; managerPin: string; reason: string }) {
@@ -107,7 +107,7 @@ export async function approveSensitiveAction(input: { storeId: string; action: s
 }
 
 export async function getConsolidatedSales(fromDate: string, toDate: string) {
-  return query(`SELECT s.store_id, st.name AS store_name, COUNT(*)::int AS sale_count, SUM(s.total) AS revenue, SUM(s.total_cost) AS cost, SUM(s.total-s.total_cost) AS margin FROM sales s LEFT JOIN stores st ON st.id=s.store_id WHERE s.status<>'cancelled' AND s.sale_date::date BETWEEN $1::date AND $2::date GROUP BY s.store_id,st.name ORDER BY revenue DESC`, [fromDate,toDate]);
+  return query(`SELECT s.store_id, st.name AS store_name, COALESCE(s.currency_code,'USD') AS currency_code, COUNT(*)::int AS sale_count, SUM(s.total) AS revenue, SUM(s.total_cost) AS cost, SUM(s.total-s.total_cost) AS margin FROM sales s LEFT JOIN stores st ON st.id=s.store_id WHERE s.status<>'cancelled' AND s.sale_date::date BETWEEN $1::date AND $2::date GROUP BY s.store_id,st.name,COALESCE(s.currency_code,'USD') ORDER BY st.name, currency_code`, [fromDate,toDate]);
 }
 
 /** Confirmation renforcée réservée au propriétaire pour les annulations de vente. */

@@ -7,7 +7,7 @@ import { formatCurrency, formatDateTime, paymentLabel } from '../lib/utils';
 import { verifySaleRecord } from '../lib/receipt';
 import type { Sale, SaleLine, SalePayment } from '../types';
 import { shareReceiptOnWhatsApp } from '../lib/secureBackup';
-import { canShareReceiptNative, printReceiptA4Half, printReceiptHtml, printThermalReceipt, shareReceiptNative, type ReceiptData } from '../lib/receiptPrinter';
+import { canShareReceiptNative, isAndroidBrowser, printReceiptA4Half, printReceiptHtml, printThermalReceipt, printViaRawBt, shareReceiptNative, type ReceiptData } from '../lib/receiptPrinter';
 
 type Integrity = 'checking' | 'authentic' | 'tampered' | 'legacy';
 
@@ -27,6 +27,7 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
   const [rccm, setRccm] = useState('');
   const [integrity, setIntegrity] = useState<Integrity>('checking');
   const [printing, setPrinting] = useState(false);
+  const [compatMode, setCompatMode] = useState(false);
   const [printMessage, setPrintMessage] = useState('');
   const printingRef = useRef(false);
   // Le ticket n'est « prêt » (imprimable) qu'une fois TOUTES les données chargées.
@@ -112,6 +113,7 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
   const short = (n: number, cur: string) => `${num(n, cur)}${cur === 'USD' ? '$' : cur === 'EUR' ? '€' : ' ' + cur}`;
   const full = (n: number, cur: string) => `${num(n, cur)} ${cur}`;
   const changeCur = sale.change_currency || currency;
+  const changeAmount = sale.change_amount ?? 0;
   const receiptData: ReceiptData = {
     storeName: store.name,
     rccm,
@@ -123,14 +125,17 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
     customer: customerName,
     lines: lines.map((l) => ({ name: l.product_name, imei: l.imei1 || undefined, qty: String(l.quantity), unit: short(l.unit_price, currency), total: short(l.line_total, currency) })),
     subtotal: full(sale.subtotal, currency),
+    discount: sale.discount > 0 ? full(sale.discount, currency) : undefined,
+    taxLabel: store.tax_rate ? `TVA (${store.tax_rate}%) :` : 'TVA :',
+    tax: sale.tax_amount > 0 ? full(sale.tax_amount, currency) : undefined,
     total: full(sale.total, currency),
     payments: payments.map((p) => { const c = p.currency_code || currency; return { label: `${paymentLabel(p.payment_method)} (${c})`, amount: full(p.original_amount ?? p.amount, c) }; }),
-    change: full(sale.change_amount ?? 0, changeCur),
+    change: changeAmount > 0 ? full(changeAmount, changeCur) : '',
     warning: 'Vérifier le reçu car la marchandise vendue n’est ni échangée ni remboursée',
     footer: footerText,
   };
 
-  const handlePrint = async (method: 'thermal' | 'system' | 'share' | 'a4') => {
+  const handlePrint = async (method: 'thermal' | 'rawbt' | 'system' | 'share' | 'a4') => {
     if (!ready) return; // jamais d'impression d'un ticket partiellement chargé
     if (printingRef.current) return; // verrou synchrone contre le double-clic
     printingRef.current = true;
@@ -140,8 +145,11 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
       const printContent = document.getElementById('ticket-print');
       if (!printContent) throw new Error('Le contenu du reçu est introuvable.');
       if (method === 'thermal') {
-        const result = await printThermalReceipt(printContent, Number(store.ticket_width) || 58, receiptData);
+        const result = await printThermalReceipt(printContent, Number(store.ticket_width) || 58, receiptData, { compatMode });
         setPrintMessage(`Commande envoyée${result.deviceName ? ` à « ${result.deviceName} »` : ' à l’imprimante'}. Vérifie la sortie papier; le navigateur ne peut pas confirmer physiquement l’impression.`);
+      } else if (method === 'rawbt') {
+        await printViaRawBt(printContent, Number(store.ticket_width) || 58, receiptData, { compatMode });
+        setPrintMessage('Reçu transmis à l’application RawBT. Vérifie que RawBT est installé et connecté à ton imprimante Bluetooth.');
       } else if (method === 'a4') {
         await printReceiptA4Half({ ...receiptData, title: 'FACTURE' }, storeLogo);
         setPrintMessage('Boîte d’impression ouverte : choisis le format A4. La facture occupe la moitié haute de la feuille. La vente reste enregistrée.');
@@ -229,20 +237,27 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
             </table>
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0' }}><span>Sous-total :</span><b>{receiptData.subtotal}</b></div>
+            {receiptData.discount && <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0', color: '#444' }}><span>Remise :</span><span>-{receiptData.discount}</span></div>}
+            {receiptData.tax && <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0', color: '#444' }}><span>{receiptData.taxLabel}</span><span>{receiptData.tax}</span></div>}
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, background: '#000', color: '#fff', fontWeight: 700, fontSize: 15, padding: '5px 8px', margin: '6px 0', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } as CSSProperties}><span>TOTAL :</span><span>{receiptData.total}</span></div>
             <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
             {receiptData.payments.map((p, i) => (
               <div key={payments[i].id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, color: '#444' }}><span>{p.label} :</span><span>{p.amount}</span></div>
             ))}
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontWeight: 700 }}><span>Rendu :</span><span>= {receiptData.change}</span></div>
+            {receiptData.change && <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontWeight: 700 }}><span>Rendu :</span><span>= {receiptData.change}</span></div>}
             <div style={{ border: '2px solid #000', textAlign: 'center', fontSize: 11, padding: '6px 8px', margin: '10px 0', textTransform: 'uppercase' }}>{receiptData.warning}</div>
             <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 13, padding: '4px 0' }}>{footerText}</div>
           </div>
         </div>
 
+        <label className="mx-4 mb-2 flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+          <input type="checkbox" checked={compatMode} onChange={(e) => setCompatMode(e.target.checked)} className="rounded border-slate-300" />
+          Mode compatible thermique (sans logo, paquets 20 octets)
+        </label>
         {printMessage && <div className="mx-4 mb-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-700" role="status">{printMessage}</div>}
         <div className="p-4 border-t border-slate-200 flex flex-wrap gap-2 sticky bottom-0 bg-white">
           <button type="button" onClick={() => void handlePrint('thermal')} disabled={printing || !ready} className="btn-primary flex-1 disabled:opacity-60" title="Imprimer sur une imprimante thermique Bluetooth compatible"><Printer className="w-4 h-4" />{printing ? 'Envoi…' : 'Thermique Bluetooth'}</button>
+          {isAndroidBrowser() && <button type="button" onClick={() => void handlePrint('rawbt')} disabled={printing || !ready} className="btn-secondary flex-1 disabled:opacity-60" title="Envoyer le ticket ESC/POS via l’application Android RawBT (imprimantes Bluetooth classiques SPP)"><Printer className="w-4 h-4" />Via RawBT (Android)</button>}
           <button type="button" onClick={() => void handlePrint('a4')} disabled={printing || !ready} className="btn-primary flex-1 disabled:opacity-60" title="Imprimer la facture sur la moitié d’une feuille A4"><FileText className="w-4 h-4" />Facture ½ A4</button>
           <button type="button" onClick={() => void handlePrint('system')} disabled={printing || !ready} className="btn-secondary flex-1 disabled:opacity-60"><Printer className="w-4 h-4" />Impression système / PDF</button>
           {canShareReceiptNative() && <button type="button" onClick={() => void handlePrint('share')} disabled={printing || !ready} className="btn-secondary flex-1 disabled:opacity-60" title="Partager le texte du reçu via la feuille de partage native"><ReceiptIcon className="w-4 h-4" />Partager le reçu</button>}

@@ -22,15 +22,16 @@ export default function SalesPage() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const loadSales = useCallback(async () => {
-    let sql = `SELECT * FROM sales`;
-    const params: unknown[] = [];
+    if (!store) return;
+    let sql = `SELECT * FROM sales WHERE store_id = $1`;
+    const params: unknown[] = [store.id];
     if (filter !== 'all') {
-      sql += ` WHERE status = $1`;
+      sql += ` AND status = $2`;
       params.push(filter);
     }
     sql += ` ORDER BY sale_date DESC LIMIT 200`;
     setSales(await query<Sale>(sql, params));
-  }, [filter]);
+  }, [store, filter]);
 
   useEffect(() => { loadSales(); }, [loadSales]);
 
