@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Search, Package, Smartphone, Plus, X, Edit2, Tag, AlertTriangle, Archive, Camera, Download } from 'lucide-react';
-import { query, queryOne, execute, generateId, now, withLocalTransaction } from '../db/localDb';
+import { query, queryOne, generateId, now, withLocalTransaction } from '../db/localDb';
 import { addAuditLog } from '../db/audit';
+import { extractImeiDigits, findExistingImei, formatExistingImeiError } from '../db/imeiLookup';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, lifecycleLabel, canSeeMargin, generateBarcode, generateSku } from '../lib/utils';
 import type { Product, ProductVariant, ImeiUnit } from '../types';
@@ -31,6 +32,8 @@ export default function StockPage() {
   const [showAdd, setShowAdd] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [initialBarcode, setInitialBarcode] = useState('');
+  const [initialImei, setInitialImei] = useState('');
+  const [scanFeedback, setScanFeedback] = useState<{ type: 'error' | 'info'; message: string; imei?: string; variantId?: string; status?: string } | null>(null);
   const [showImeis, setShowImeis] = useState<string | null>(null);
   const [editingItem, setEditingItem] = useState<StockItem | null>(null);
   const [tab, setTab] = useState<'active' | 'archive'>('active');
@@ -92,7 +95,34 @@ export default function StockPage() {
   useEffect(() => { loadStock(); }, [loadStock]);
   useEffect(() => {
     const state = location.state as { scannedBarcode?: string; openCreateProduct?: boolean } | null;
-    if (state?.openCreateProduct && state.scannedBarcode) { setInitialBarcode(state.scannedBarcode); setShowAdd(true); window.history.replaceState({}, document.title); }
+    if (!state?.openCreateProduct || !state.scannedBarcode) return;
+    window.history.replaceState({}, document.title);
+    const scanned = state.scannedBarcode.trim();
+    let active = true;
+    void (async () => {
+      const existingImei = await findExistingImei(scanned);
+      if (!active) return;
+      if (existingImei) {
+        setScanFeedback({
+          type: 'error',
+          message: formatExistingImeiError(existingImei),
+          imei: existingImei.imei1,
+          variantId: existingImei.variant_id,
+          status: existingImei.lifecycle_status,
+        });
+        return;
+      }
+      const imeiDigits = extractImeiDigits(scanned);
+      if (imeiDigits) {
+        setInitialImei(imeiDigits);
+        setInitialBarcode('');
+      } else {
+        setInitialImei('');
+        setInitialBarcode(scanned);
+      }
+      setShowAdd(true);
+    })();
+    return () => { active = false; };
   }, [location.state]);
 
   if (!user || !store) return null;
@@ -133,10 +163,61 @@ export default function StockPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setScanOpen(true)} className="btn-secondary"><Package className="w-4 h-4" /> Scanner un produit</button>
-          <button type="button" onClick={() => { setInitialBarcode(''); setShowAdd(true); }} className="btn-primary"><Plus className="w-4 h-4" /> Nouveau produit</button>
+          <button type="button" onClick={() => { setScanFeedback(null); setScanOpen(true); }} className="btn-secondary"><Package className="w-4 h-4" /> Scanner un produit</button>
+          <button type="button" onClick={() => { setScanFeedback(null); setInitialBarcode(''); setInitialImei(''); setShowAdd(true); }} className="btn-primary"><Plus className="w-4 h-4" /> Nouveau produit</button>
         </div>
       </div>
+
+      {scanFeedback && (
+        <div
+          role={scanFeedback.type === 'error' ? 'alert' : 'status'}
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+            scanFeedback.type === 'error'
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : 'border-primary-200 bg-primary-50 text-primary-900'
+          }`}
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p className="font-medium leading-snug">{scanFeedback.message}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {scanFeedback.imei && scanFeedback.status && scanFeedback.status !== 'in_stock' && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => {
+                  setArchiveSearch(scanFeedback.imei ?? '');
+                  setTab('archive');
+                  setScanFeedback(null);
+                }}
+              >
+                <Archive className="h-3.5 w-3.5" /> Voir dans l’archive
+              </button>
+            )}
+            {scanFeedback.variantId && scanFeedback.status === 'in_stock' && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => {
+                  setShowImeis(scanFeedback.variantId ?? null);
+                  setScanFeedback(null);
+                }}
+              >
+                <Tag className="h-3.5 w-3.5" /> Voir les IMEI
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setScanFeedback(null)}
+              aria-label="Fermer le message"
+              className="rounded-lg p-1 opacity-70 hover:bg-black/5 hover:opacity-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="segmented" role="tablist" aria-label="Sections du stock">
         <button type="button" role="tab" aria-selected={tab === 'active'} onClick={() => setTab('active')} className={`segmented-btn ${tab === 'active' ? 'segmented-btn-active' : ''}`}>Stock actif</button>
@@ -263,8 +344,9 @@ export default function StockPage() {
       {showAdd && (
         <AddProductModal
           initialBarcode={initialBarcode}
-          onClose={() => setShowAdd(false)}
-          onSaved={() => { setShowAdd(false); setInitialBarcode(''); loadStock(); }}
+          initialImei={initialImei}
+          onClose={() => { setShowAdd(false); setInitialBarcode(''); setInitialImei(''); }}
+          onSaved={() => { setShowAdd(false); setInitialBarcode(''); setInitialImei(''); loadStock(); }}
         />
       )}
 
@@ -278,12 +360,59 @@ export default function StockPage() {
           onClose={() => setShowImeis(null)}
         />
       )}
-      {scanOpen && <CameraScanner onDetected={async (code) => { setScanOpen(false); const found = await queryOne<{ id: string }>('SELECT id FROM product_variants WHERE barcode = $1 OR sku = $1', [code]); if (found) { setSearch(code); window.alert('Produit trouvé dans le catalogue. Utilisez la recherche pour le retrouver.'); } else { setInitialBarcode(code); setShowAdd(true); } }} onClose={() => setScanOpen(false)} />}
+      {scanOpen && (
+        <CameraScanner
+          onDetected={async (rawCode) => {
+            const code = rawCode.trim();
+            setScanOpen(false);
+            setScanFeedback(null);
+            if (!code) return;
+
+            const existingImei = await findExistingImei(code);
+            if (existingImei) {
+              setScanFeedback({
+                type: 'error',
+                message: formatExistingImeiError(existingImei),
+                imei: existingImei.imei1,
+                variantId: existingImei.variant_id,
+                status: existingImei.lifecycle_status,
+              });
+              return;
+            }
+
+            const found = await queryOne<{ id: string }>(
+              'SELECT id FROM product_variants WHERE barcode = $1 OR sku = $1 LIMIT 1',
+              [code]
+            );
+            if (found) {
+              setTab('active');
+              setSearch(code);
+              setScanFeedback({
+                type: 'info',
+                message: `Produit trouvé dans le catalogue pour le code « ${code} ».`,
+                variantId: found.id,
+              });
+              return;
+            }
+
+            const imeiDigits = extractImeiDigits(code);
+            if (imeiDigits) {
+              setInitialImei(imeiDigits);
+              setInitialBarcode('');
+            } else {
+              setInitialImei('');
+              setInitialBarcode(code);
+            }
+            setShowAdd(true);
+          }}
+          onClose={() => setScanOpen(false)}
+        />
+      )}
     </div>
   );
 }
 
-function AddProductModal({ onClose, onSaved, initialBarcode = '' }: { onClose: () => void; onSaved: () => void; initialBarcode?: string }) {
+function AddProductModal({ onClose, onSaved, initialBarcode = '', initialImei = '' }: { onClose: () => void; onSaved: () => void; initialBarcode?: string; initialImei?: string }) {
   const { user, store } = useAuth();
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
@@ -296,78 +425,150 @@ function AddProductModal({ onClose, onSaved, initialBarcode = '' }: { onClose: (
   const [wholesalePrice, setWholesalePrice] = useState('');
   const [initialQuantity, setInitialQuantity] = useState('1');
   const [priceCurrency, setPriceCurrency] = useState<'USD' | 'CDF'>((store?.currency === 'CDF' ? 'CDF' : 'USD'));
-  const [imei, setImei] = useState('');
+  const [imei, setImei] = useState(initialImei);
   const [imei2, setImei2] = useState('');
   const [barcode, setBarcode] = useState(initialBarcode);
   const [scanField, setScanField] = useState<'barcode' | 'imei' | 'imei2' | null>(null);
+  const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   useEffect(() => { setBarcode(initialBarcode); }, [initialBarcode]);
+  useEffect(() => { setImei(initialImei); }, [initialImei]);
+
+  useEffect(() => {
+    if (!isSerialized) return;
+    const c1 = imei.trim();
+    const c2 = imei2.trim();
+    const target = c1.length === 15 ? c1 : c2.length === 15 ? c2 : '';
+    if (!target) return;
+    let active = true;
+    void (async () => {
+      const existing = (c1.length === 15 ? await findExistingImei(c1) : null)
+        || (c2.length === 15 ? await findExistingImei(c2) : null);
+      if (active && existing) setFormError(formatExistingImeiError(existing));
+    })();
+    return () => { active = false; };
+  }, [isSerialized, imei, imei2]);
 
   if (!user || !store) return null;
 
+  const handleScanDetected = async (value: string) => {
+    const field = scanField;
+    setScanField(null);
+    if (!field) return;
+    setFormError('');
+
+    const existing = await findExistingImei(value);
+    if (existing) {
+      setFormError(formatExistingImeiError(existing));
+      return;
+    }
+
+    if (field === 'barcode') {
+      const clean = value.trim();
+      const duplicate = clean ? await queryOne<{ id: string }>('SELECT id FROM product_variants WHERE barcode = $1 LIMIT 1', [clean]) : null;
+      if (duplicate) {
+        setFormError('Ce code-barres est déjà associé à un autre produit du catalogue.');
+        return;
+      }
+      setBarcode(clean);
+      return;
+    }
+
+    const digits = value.replace(/\D/g, '').slice(0, 15);
+    if (!/^\d{15}$/.test(digits)) {
+      setFormError('Le code scanné n’est pas un IMEI valide à 15 chiffres.');
+      return;
+    }
+    if (field === 'imei') setImei(digits);
+    else setImei2(digits);
+  };
+
   const handleSave = async () => {
-    if (!brand.trim() || !model.trim()) { window.alert('La marque et le modèle sont obligatoires.'); return; }
+    setFormError('');
+    if (!brand.trim() || !model.trim()) { setFormError('La marque et le modèle sont obligatoires.'); return; }
     if (saving) return;
     setSaving(true);
     try {
-    if (barcode.trim()) { const duplicate = await queryOne<{ id: string }>('SELECT id FROM product_variants WHERE barcode = $1 LIMIT 1', [barcode.trim()]); if (duplicate) { window.alert('Ce code-barres est déjà associé à un produit.'); setSaving(false); return; } }
-    if (isSerialized && imei) {
-      if (!/^\d{15}$/.test(imei.trim())) { window.alert('L’IMEI doit contenir exactement 15 chiffres.'); return; }
-      // Traçabilité : un même IMEI ne peut exister qu'une fois, qu'il soit en stock ou déjà vendu.
-      const clash = await queryOne<{ id: string }>('SELECT id FROM imei_units WHERE imei1 = $1 OR imei2 = $1 OR imei1 = $2 OR imei2 = $2 LIMIT 1', [imei.trim(), imei2.trim() || '__none__']);
-      if (clash) { window.alert('Cet IMEI existe déjà (en stock ou archivé parmi les articles vendus). Vérifie le numéro.'); return; }
-    }
-    const productId = generateId();
-    const attrs: Record<string, string> = {};
-    if (color) attrs['Couleur'] = color;
-    if (capacity) attrs['Capacité'] = capacity;
-    if (isSerialized) attrs['État'] = 'Neuf';
-    else attrs['Qualité'] = 'Original';
-
-    const variantId = generateId();
-    const sku = generateSku(brand, model, Object.values(attrs).join('-'));
-    const productBarcode = barcode.trim() || generateBarcode();
-
-    await withLocalTransaction(async (tx) => {
-      await tx.execute(
-        `INSERT INTO products (id, brand, family, model, category, is_serialized, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [productId, brand, category, model, category, isSerialized, now(), now()]
-      );
-
-      await tx.execute(
-        `INSERT INTO product_variants (id, product_id, sku, barcode, attributes, purchase_price, sale_price, wholesale_price, currency_code, min_stock, max_stock, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 5, 100, $10, $11)`,
-        [variantId, productId, sku, productBarcode, JSON.stringify(attrs),
-         parseFloat(purchasePrice) || 0, parseFloat(salePrice) || 0, parseFloat(wholesalePrice) || 0, priceCurrency, now(), now()]
-      );
-
-      if (isSerialized && imei) {
-        const imeiId = generateId();
-        await tx.execute(
-          `INSERT INTO imei_units (id, variant_id, imei1, imei2, lifecycle_status, cost, grade, received_at)
-           VALUES ($1, $2, $3, $4, 'in_stock', $5, 'new', $6)`,
-          [imeiId, variantId, imei, imei2 || null, parseFloat(purchasePrice) || 0, now()]
-        );
-        await tx.execute(
-          `INSERT INTO stock_movements (id, variant_id, imei_unit_id, movement_type, direction, quantity, unit_cost, reference_type, user_id, reason, created_at)
-           VALUES ($1, $2, $3, 'purchase', 'in', 1, $4, 'manual_entry', $5, 'Entrée manuelle', $6)`,
-          [generateId(), variantId, imeiId, parseFloat(purchasePrice) || 0, user.id, now()]
-        );
-      } else if (!isSerialized) {
-        await tx.execute(
-          `INSERT INTO stock_movements (id, variant_id, movement_type, direction, quantity, unit_cost, reference_type, user_id, reason, created_at)
-           VALUES ($1, $2, 'purchase', 'in', $3, $4, 'manual_entry', $5, 'Stock initial', $6)`,
-          [generateId(), variantId, Math.max(0, Math.floor(Number(initialQuantity) || 0)), parseFloat(purchasePrice) || 0, user.id, now()]
-        );
+      const cleanBarcode = barcode.trim();
+      if (cleanBarcode) {
+        const duplicate = await queryOne<{ id: string }>('SELECT id FROM product_variants WHERE barcode = $1 LIMIT 1', [cleanBarcode]);
+        if (duplicate) { setFormError('Ce code-barres est déjà associé à un produit.'); return; }
+        const barcodeAsImei = await findExistingImei(cleanBarcode);
+        if (barcodeAsImei) { setFormError(formatExistingImeiError(barcodeAsImei)); return; }
       }
 
-      await addAuditLog(user, 'product', 'create', null, { brand, model, sku, barcode: productBarcode }, tx);
-    });
-    onSaved();
+      const cleanImei = imei.trim();
+      const cleanImei2 = imei2.trim();
+      if (isSerialized && (cleanImei || cleanImei2)) {
+        if (cleanImei && !/^\d{15}$/.test(cleanImei)) { setFormError('L’IMEI 1 doit contenir exactement 15 chiffres.'); return; }
+        if (cleanImei2 && !/^\d{15}$/.test(cleanImei2)) { setFormError('L’IMEI 2 doit contenir exactement 15 chiffres.'); return; }
+        if (cleanImei2 && !cleanImei) { setFormError('Pour enregistrer un IMEI 2, renseigne aussi l’IMEI 1.'); return; }
+        if (cleanImei && cleanImei === cleanImei2) { setFormError('IMEI 1 et IMEI 2 doivent être différents.'); return; }
+        const existing1 = cleanImei ? await findExistingImei(cleanImei) : null;
+        if (existing1) { setFormError(formatExistingImeiError(existing1)); return; }
+        const existing2 = cleanImei2 ? await findExistingImei(cleanImei2) : null;
+        if (existing2) { setFormError(formatExistingImeiError(existing2)); return; }
+      }
+
+      const productId = generateId();
+      const attrs: Record<string, string> = {};
+      if (color) attrs['Couleur'] = color;
+      if (capacity) attrs['Capacité'] = capacity;
+      if (isSerialized) attrs['État'] = 'Neuf';
+      else attrs['Qualité'] = 'Original';
+
+      const variantId = generateId();
+      const sku = generateSku(brand, model, Object.values(attrs).join('-'));
+      const productBarcode = cleanBarcode || generateBarcode();
+
+      await withLocalTransaction(async (tx) => {
+        if (isSerialized && cleanImei) {
+          const clash = await tx.queryOne<{ id: string }>(
+            'SELECT id FROM imei_units WHERE imei1 IN ($1, $2) OR imei2 IN ($1, $2) LIMIT 1',
+            [cleanImei, cleanImei2 || '__none__']
+          );
+          if (clash) throw new Error('Cet IMEI existe déjà en stock ou dans l’archive des articles vendus.');
+        }
+
+        await tx.execute(
+          `INSERT INTO products (id, brand, family, model, category, is_serialized, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [productId, brand, category, model, category, isSerialized, now(), now()]
+        );
+
+        await tx.execute(
+          `INSERT INTO product_variants (id, product_id, sku, barcode, attributes, purchase_price, sale_price, wholesale_price, currency_code, min_stock, max_stock, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 5, 100, $10, $11)`,
+          [variantId, productId, sku, productBarcode, JSON.stringify(attrs),
+           parseFloat(purchasePrice) || 0, parseFloat(salePrice) || 0, parseFloat(wholesalePrice) || 0, priceCurrency, now(), now()]
+        );
+
+        if (isSerialized && cleanImei) {
+          const imeiId = generateId();
+          await tx.execute(
+            `INSERT INTO imei_units (id, variant_id, imei1, imei2, lifecycle_status, cost, grade, received_at)
+             VALUES ($1, $2, $3, $4, 'in_stock', $5, 'new', $6)`,
+            [imeiId, variantId, cleanImei, cleanImei2 || null, parseFloat(purchasePrice) || 0, now()]
+          );
+          await tx.execute(
+            `INSERT INTO stock_movements (id, variant_id, imei_unit_id, movement_type, direction, quantity, unit_cost, reference_type, user_id, reason, created_at)
+             VALUES ($1, $2, $3, 'purchase', 'in', 1, $4, 'manual_entry', $5, 'Entrée manuelle', $6)`,
+            [generateId(), variantId, imeiId, parseFloat(purchasePrice) || 0, user.id, now()]
+          );
+        } else if (!isSerialized) {
+          await tx.execute(
+            `INSERT INTO stock_movements (id, variant_id, movement_type, direction, quantity, unit_cost, reference_type, user_id, reason, created_at)
+             VALUES ($1, $2, 'purchase', 'in', $3, $4, 'manual_entry', $5, 'Stock initial', $6)`,
+            [generateId(), variantId, Math.max(0, Math.floor(Number(initialQuantity) || 0)), parseFloat(purchasePrice) || 0, user.id, now()]
+          );
+        }
+
+        await addAuditLog(user, 'product', 'create', null, { brand, model, sku, barcode: productBarcode }, tx);
+      });
+      onSaved();
     } catch (error) {
       console.error('Échec création produit', error);
-      window.alert('Impossible d’enregistrer le produit. Aucune modification partielle ne doit être conservée. Vérifiez les données et réessayez.');
+      setFormError(error instanceof Error ? error.message : 'Impossible d’enregistrer le produit. Vérifiez les données et réessayez.');
     } finally { setSaving(false); }
   };
 
@@ -381,6 +582,12 @@ function AddProductModal({ onClose, onSaved, initialBarcode = '' }: { onClose: (
           </button>
         </div>
         <div className="space-y-3 p-5">
+          {formError && (
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-700">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -409,17 +616,17 @@ function AddProductModal({ onClose, onSaved, initialBarcode = '' }: { onClose: (
           </div>
           <div>
             <label className="label">Code commercial (code-barres)</label>
-            <div className="flex gap-2"><input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Scanner ou saisir le code commercial" className="input min-w-0 flex-1" /><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('barcode')} aria-label="Scanner le code commercial"><Camera className="h-4 w-4" /> Scanner</button></div>
+            <div className="flex gap-2"><input value={barcode} onChange={(e) => { setBarcode(e.target.value); setFormError(''); }} placeholder="Scanner ou saisir le code commercial" className="input min-w-0 flex-1" /><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('barcode')} aria-label="Scanner le code commercial"><Camera className="h-4 w-4" /> Scanner</button></div>
           </div>
           {isSerialized && (
             <>
               <div>
                 <label className="label">IMEI 1</label>
-                <div className="flex gap-2"><input inputMode="numeric" value={imei} onChange={(e) => setImei(e.target.value.replace(/\D/g, '').slice(0, 15))} placeholder="Scanner l’IMEI (15 chiffres)" className="input min-w-0 flex-1 font-mono" maxLength={15} /><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei')} aria-label="Scanner IMEI 1"><Camera className="h-4 w-4" /> Scanner</button></div>
+                <div className="flex gap-2"><input inputMode="numeric" value={imei} onChange={(e) => { setImei(e.target.value.replace(/\D/g, '').slice(0, 15)); setFormError(''); }} placeholder="Scanner l’IMEI (15 chiffres)" className="input min-w-0 flex-1 font-mono" maxLength={15} /><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei')} aria-label="Scanner IMEI 1"><Camera className="h-4 w-4" /> Scanner</button></div>
               </div>
               <div>
                 <label className="label">IMEI 2 (optionnel)</label>
-                <div className="flex gap-2"><input inputMode="numeric" value={imei2} onChange={(e) => setImei2(e.target.value.replace(/\D/g, '').slice(0, 15))} placeholder="IMEI 2" className="input min-w-0 flex-1 font-mono" maxLength={15} /><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei2')} aria-label="Scanner IMEI 2"><Camera className="h-4 w-4" /> Scanner</button></div>
+                <div className="flex gap-2"><input inputMode="numeric" value={imei2} onChange={(e) => { setImei2(e.target.value.replace(/\D/g, '').slice(0, 15)); setFormError(''); }} placeholder="IMEI 2" className="input min-w-0 flex-1 font-mono" maxLength={15} /><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei2')} aria-label="Scanner IMEI 2"><Camera className="h-4 w-4" /> Scanner</button></div>
               </div>
             </>
           )}
@@ -457,7 +664,7 @@ function AddProductModal({ onClose, onSaved, initialBarcode = '' }: { onClose: (
           </LoadingButton>
         </div>
       </div>
-      {scanField && <CameraScanner onDetected={(value) => { if (scanField === 'barcode') setBarcode(value); else if (scanField === 'imei') setImei(value.replace(/\D/g, '').slice(0, 15)); else setImei2(value.replace(/\D/g, '').slice(0, 15)); setScanField(null); }} onClose={() => setScanField(null)} />}
+      {scanField && <CameraScanner onDetected={(value) => void handleScanDetected(value)} onClose={() => setScanField(null)} />}
     </div>
   );
 }
@@ -473,35 +680,92 @@ function EditProductPricesModal({ item, onClose, onSaved }: { item: StockItem; o
   const [newImei2, setNewImei2] = useState('');
   const [scanField, setScanField] = useState<'barcode' | 'imei' | 'imei2' | null>(null);
   const [priceCurrency, setPriceCurrency] = useState<'USD' | 'CDF'>((item.variant.currency_code === 'CDF' ? 'CDF' : 'USD'));
+  const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const c1 = newImei.trim();
+    const c2 = newImei2.trim();
+    const target = c1.length === 15 ? c1 : c2.length === 15 ? c2 : '';
+    if (!target) return;
+    let active = true;
+    void (async () => {
+      const existing = (c1.length === 15 ? await findExistingImei(c1) : null)
+        || (c2.length === 15 ? await findExistingImei(c2) : null);
+      if (active && existing) setFormError(formatExistingImeiError(existing));
+    })();
+    return () => { active = false; };
+  }, [newImei, newImei2]);
+
   if (!user || !store) return null;
 
+  const handleScanDetected = async (value: string) => {
+    const field = scanField;
+    setScanField(null);
+    if (!field) return;
+    setFormError('');
+
+    const existing = await findExistingImei(value);
+    if (existing) {
+      setFormError(formatExistingImeiError(existing));
+      return;
+    }
+
+    if (field === 'barcode') {
+      const clean = value.trim();
+      const duplicate = clean ? await queryOne<{ id: string }>('SELECT id FROM product_variants WHERE barcode = $1 AND id <> $2 LIMIT 1', [clean, item.variant.id]) : null;
+      if (duplicate) {
+        setFormError('Ce code commercial est déjà associé à un autre produit.');
+        return;
+      }
+      setBarcode(clean);
+      return;
+    }
+
+    const digits = value.replace(/\D/g, '').slice(0, 15);
+    if (!/^\d{15}$/.test(digits)) {
+      setFormError('Le code scanné n’est pas un IMEI valide à 15 chiffres.');
+      return;
+    }
+    if (field === 'imei') setNewImei(digits);
+    else setNewImei2(digits);
+  };
+
   const save = async () => {
+    setFormError('');
     const sale = Number(salePrice);
     const purchase = Number(purchasePrice);
     const wholesale = Number(wholesalePrice || 0);
     if (![sale, purchase, wholesale].every(Number.isFinite) || sale < 0 || purchase < 0 || wholesale < 0) {
-      window.alert('Les prix doivent être des nombres positifs ou nuls.');
+      setFormError('Les prix doivent être des nombres positifs ou nuls.');
       return;
     }
     const cleanBarcode = barcode.trim();
     if (cleanBarcode) {
       const duplicateBarcode = await queryOne<{ id: string }>('SELECT id FROM product_variants WHERE barcode = $1 AND id <> $2 LIMIT 1', [cleanBarcode, item.variant.id]);
-      if (duplicateBarcode) { window.alert('Ce code commercial est déjà associé à un autre produit.'); return; }
+      if (duplicateBarcode) { setFormError('Ce code commercial est déjà associé à un autre produit.'); return; }
+      const barcodeAsImei = await findExistingImei(cleanBarcode);
+      if (barcodeAsImei) { setFormError(formatExistingImeiError(barcodeAsImei)); return; }
     }
     const cleanImei = newImei.trim();
     const cleanImei2 = newImei2.trim();
-    if (cleanImei && !/^\d{15}$/.test(cleanImei)) { window.alert('L’IMEI doit contenir exactement 15 chiffres.'); return; }
-    if (cleanImei2 && !/^\d{15}$/.test(cleanImei2)) { window.alert('L’IMEI 2 doit contenir exactement 15 chiffres.'); return; }
-    if (cleanImei2 && !cleanImei) { window.alert('Pour enregistrer un IMEI 2, renseigne aussi l’IMEI 1.'); return; }
-    if (cleanImei && cleanImei === cleanImei2) { window.alert('IMEI 1 et IMEI 2 doivent être différents.'); return; }
+    if (cleanImei && !/^\d{15}$/.test(cleanImei)) { setFormError('L’IMEI doit contenir exactement 15 chiffres.'); return; }
+    if (cleanImei2 && !/^\d{15}$/.test(cleanImei2)) { setFormError('L’IMEI 2 doit contenir exactement 15 chiffres.'); return; }
+    if (cleanImei2 && !cleanImei) { setFormError('Pour enregistrer un IMEI 2, renseigne aussi l’IMEI 1.'); return; }
+    if (cleanImei && cleanImei === cleanImei2) { setFormError('IMEI 1 et IMEI 2 doivent être différents.'); return; }
     if (cleanImei || cleanImei2) {
-      const duplicateImei = await queryOne<{ id: string }>('SELECT id FROM imei_units WHERE imei1 IN ($1, $2) OR imei2 IN ($1, $2) LIMIT 1', [cleanImei || '__none__', cleanImei2 || '__none__']);
-      if (duplicateImei) { window.alert('Cet IMEI existe déjà en stock ou dans l’archive des ventes.'); return; }
+      const existing1 = cleanImei ? await findExistingImei(cleanImei) : null;
+      if (existing1) { setFormError(formatExistingImeiError(existing1)); return; }
+      const existing2 = cleanImei2 ? await findExistingImei(cleanImei2) : null;
+      if (existing2) { setFormError(formatExistingImeiError(existing2)); return; }
     }
     setSaving(true);
     try {
       await withLocalTransaction(async (tx) => {
+        if (cleanImei) {
+          const duplicateImei = await tx.queryOne<{ id: string }>('SELECT id FROM imei_units WHERE imei1 IN ($1, $2) OR imei2 IN ($1, $2) LIMIT 1', [cleanImei, cleanImei2 || '__none__']);
+          if (duplicateImei) throw new Error('Cet IMEI existe déjà en stock ou dans l’archive des ventes.');
+        }
         await tx.execute('UPDATE product_variants SET sale_price = $1, purchase_price = $2, wholesale_price = $3, currency_code = $4, barcode = $5, updated_at = $6 WHERE id = $7', [sale, purchase, wholesale, priceCurrency, cleanBarcode, now(), item.variant.id]);
         if (cleanImei) {
           const imeiId = generateId();
@@ -512,7 +776,7 @@ function EditProductPricesModal({ item, onClose, onSaved }: { item: StockItem; o
       });
       onSaved();
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Impossible de modifier le produit.');
+      setFormError(error instanceof Error ? error.message : 'Impossible de modifier le produit.');
     } finally { setSaving(false); }
   };
   return <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 p-3 backdrop-blur-[2px] sm:p-4" onClick={onClose}>
@@ -520,15 +784,21 @@ function EditProductPricesModal({ item, onClose, onSaved }: { item: StockItem; o
       <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-3.5"><div><h2 className="font-display text-base font-bold text-slate-900">Modifier le produit</h2><p className="text-xs text-slate-500">{item.product.brand} {item.product.model}</p></div><button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="w-5 h-5" /></button></div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-5">
         <div className="rounded-xl border border-primary-200 bg-primary-50/70 p-3 text-xs text-primary-800">Tu peux mettre à jour le code commercial et ajouter une unité IMEI. Un nouvel IMEI valide sera ajouté au stock avec son mouvement d’entrée ; les IMEI existants et vendus ne sont pas modifiés.</div>
-        <div><label className="label">Code commercial (code-barres)</label><div className="flex gap-2"><input className="input min-w-0 flex-1 font-mono" value={barcode} onChange={e => setBarcode(e.target.value)} placeholder="Code commercial"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('barcode')}><Camera className="h-4 w-4"/> Scanner</button></div></div>
-        {item.product.is_serialized && <><div><label className="label">Nouvel IMEI 1 (15 chiffres)</label><div className="flex gap-2"><input inputMode="numeric" className="input min-w-0 flex-1 font-mono" maxLength={15} value={newImei} onChange={e => setNewImei(e.target.value.replace(/\D/g, '').slice(0,15))} placeholder="Scanner l’IMEI"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei')}><Camera className="h-4 w-4"/> Scanner</button></div></div><div><label className="label">IMEI 2 (facultatif)</label><div className="flex gap-2"><input inputMode="numeric" className="input min-w-0 flex-1 font-mono" maxLength={15} value={newImei2} onChange={e => setNewImei2(e.target.value.replace(/\D/g, '').slice(0,15))} placeholder="IMEI 2"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei2')}><Camera className="h-4 w-4"/> Scanner</button></div></div></>}
+        {formError && (
+          <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-700">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        )}
+        <div><label className="label">Code commercial (code-barres)</label><div className="flex gap-2"><input className="input min-w-0 flex-1 font-mono" value={barcode} onChange={e => { setBarcode(e.target.value); setFormError(''); }} placeholder="Code commercial"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('barcode')}><Camera className="h-4 w-4"/> Scanner</button></div></div>
+        {item.product.is_serialized && <><div><label className="label">Nouvel IMEI 1 (15 chiffres)</label><div className="flex gap-2"><input inputMode="numeric" className="input min-w-0 flex-1 font-mono" maxLength={15} value={newImei} onChange={e => { setNewImei(e.target.value.replace(/\D/g, '').slice(0,15)); setFormError(''); }} placeholder="Scanner l’IMEI"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei')}><Camera className="h-4 w-4"/> Scanner</button></div></div><div><label className="label">IMEI 2 (facultatif)</label><div className="flex gap-2"><input inputMode="numeric" className="input min-w-0 flex-1 font-mono" maxLength={15} value={newImei2} onChange={e => { setNewImei2(e.target.value.replace(/\D/g, '').slice(0,15)); setFormError(''); }} placeholder="IMEI 2"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei2')}><Camera className="h-4 w-4"/> Scanner</button></div></div></>}
         <div><label className="label">Devise des prix</label><select value={priceCurrency} onChange={(e) => setPriceCurrency(e.target.value as 'USD' | 'CDF')} className="input"><option value="USD">USD — Dollar</option><option value="CDF">CDF — Franc congolais</option></select></div>
         <div><label className="label">Prix de vente ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input tabular-nums" value={salePrice} onChange={(e) => setSalePrice(e.target.value)} /></div>
         <div><label className="label">Prix d’achat ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input tabular-nums" value={purchasePrice} onChange={(e) => setPurchasePrice(e.target.value)} /></div>
         <div><label className="label">Prix de gros ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input tabular-nums" value={wholesalePrice} onChange={(e) => setWholesalePrice(e.target.value)} /></div>
         <div className="sticky bottom-0 -mx-5 -mb-5 mt-2 flex shrink-0 gap-2 border-t border-slate-200 bg-white px-5 py-3"><button type="button" onClick={onClose} className="btn-secondary flex-1">Annuler</button><LoadingButton onClick={save} loading={saving} loadingText="Enregistrement…" className="btn-primary flex-1">Enregistrer</LoadingButton></div>
       </div>
-      {scanField && <CameraScanner onDetected={(value) => { if (scanField === 'barcode') setBarcode(value); else if (scanField === 'imei') setNewImei(value.replace(/\D/g, '').slice(0,15)); else setNewImei2(value.replace(/\D/g, '').slice(0,15)); setScanField(null); }} onClose={() => setScanField(null)} />}
+      {scanField && <CameraScanner onDetected={(value) => void handleScanDetected(value)} onClose={() => setScanField(null)} />}
     </div>
   </div>;
 }

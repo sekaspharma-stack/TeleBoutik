@@ -7,8 +7,9 @@ import { query, queryOne } from '../db/localDb';
 import { completeSale, cancelSale } from '../db/saleService';
 import { approveSensitiveAction } from '../db/operations';
 import { addAuditLog, addSyncOp } from '../db/audit';
+import { extractImeiDigits, findExistingImei } from '../db/imeiLookup';
 import { generateId, now, execute } from '../db/localDb';
-import { formatCurrency, paymentLabel, maxDiscount } from '../lib/utils';
+import { formatCurrency, paymentLabel, maxDiscount, lifecycleLabel } from '../lib/utils';
 import type { Product, ProductVariant, ImeiUnit, Customer, SalePayment } from '../types';
 import TicketModal from '../components/TicketModal';
 import LoadingButton from '../components/LoadingButton';
@@ -166,13 +167,15 @@ export default function POSPage() {
     const code = (scannedValue ?? searchQuery).trim();
     if (!code) return;
     setError(''); setUnknownBarcode('');
+    const imeiDigits = extractImeiDigits(code);
     const imeiMatch = await queryOne<{ pv_id: string; iu_id: string; imei1: string; p_id: string }>(
       `SELECT pv.id as pv_id, iu.id as iu_id, iu.imei1, pv.product_id as p_id
        FROM imei_units iu
        JOIN product_variants pv ON pv.id = iu.variant_id
-       WHERE iu.imei1 = $1 AND iu.lifecycle_status = 'in_stock'
+       WHERE (iu.imei1 = $1 OR iu.imei2 = $1 OR ($2 <> '' AND (iu.imei1 = $2 OR iu.imei2 = $2)))
+         AND iu.lifecycle_status = 'in_stock'
          AND NOT EXISTS (SELECT 1 FROM product_variants bx WHERE bx.barcode = $1 OR bx.sku = $1)`,
-      [code]
+      [code, imeiDigits]
     );
     if (imeiMatch) {
       const product = await queryOne<Product>('SELECT * FROM products WHERE id = $1', [imeiMatch.p_id]);
@@ -224,6 +227,22 @@ export default function POSPage() {
         return;
       }
     }
+
+    // Ne jamais proposer « Créer dans le stock » pour un IMEI déjà vendu ou déjà enregistré.
+    const existingImei = await findExistingImei(code);
+    if (existingImei) {
+      const productLabel = [existingImei.brand, existingImei.model].filter(Boolean).join(' ').trim() || 'Appareil enregistré';
+      const ticketPart = existingImei.ticket_number ? ` · ticket ${existingImei.ticket_number}` : '';
+      setSearchQuery('');
+      setScanMode(false);
+      setError(
+        existingImei.lifecycle_status === 'sold'
+          ? `Téléphone déjà vendu : ${productLabel} (IMEI ${existingImei.imei1}${ticketPart}). Il ne peut plus être vendu ni enregistré à nouveau.`
+          : `Cet IMEI (${existingImei.imei1} · ${productLabel}) n’est pas disponible en stock (statut : ${lifecycleLabel(existingImei.lifecycle_status)}).`
+      );
+      return;
+    }
+
     setSearchQuery(code);
     setUnknownBarcode(code);
     setError('Produit introuvable');
