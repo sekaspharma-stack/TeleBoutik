@@ -74,10 +74,25 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const onLogoUpdated = (event: Event) => setStoreLogo((event as CustomEvent<string>).detail || null);
+    const syncCache = (logo: string | null) => {
+      try {
+        if (logo) localStorage.setItem('teleboutik:store-logo', logo);
+        else localStorage.removeItem('teleboutik:store-logo');
+      } catch { /* stockage indisponible */ }
+    };
+    const onLogoUpdated = (event: Event) => {
+      const logo = (event as CustomEvent<string>).detail || null;
+      setStoreLogo(logo);
+      syncCache(logo);
+    };
     window.addEventListener('teleboutik:store-logo-updated', onLogoUpdated);
     queryOne<{ value: string }>("SELECT value FROM settings WHERE key = 'store_logo_data_url' LIMIT 1")
-      .then((row) => { if (active) setStoreLogo(row?.value || null); })
+      .then((row) => {
+        if (!active) return;
+        const logo = row?.value || null;
+        setStoreLogo(logo);
+        syncCache(logo);
+      })
       .catch((error) => console.warn('Logo boutique indisponible :', error));
     return () => { active = false; window.removeEventListener('teleboutik:store-logo-updated', onLogoUpdated); };
   }, [store?.id]);

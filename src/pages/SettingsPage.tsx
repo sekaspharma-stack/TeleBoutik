@@ -312,6 +312,10 @@ function StoreSettings({ store, onSave, canEdit }: { store: StoreType; onSave: (
     try {
       // Identifiant fixe « setting:store_logo_data_url » : le même sur tous les appareils (pas de doublon cloud).
       await saveSetting('store_logo_data_url', logo);
+      try {
+        if (logo) localStorage.setItem('teleboutik:store-logo', logo);
+        else localStorage.removeItem('teleboutik:store-logo');
+      } catch { /* stockage indisponible */ }
       window.dispatchEvent(new CustomEvent('teleboutik:store-logo-updated', { detail: logo }));
       setLogoMessage(logo ? 'Logo enregistré sur cet appareil. Synchronisation cloud mise en file ; laisse la connexion active quelques instants.' : 'Logo retiré sur cet appareil. Suppression synchronisée avec le cloud en attente.');
     } catch (error) { setLogoMessage(error instanceof Error ? error.message : 'Enregistrement du logo impossible.'); }
@@ -337,7 +341,7 @@ function StoreSettings({ store, onSave, canEdit }: { store: StoreType; onSave: (
             <ImagePlus className="h-4 w-4 text-primary-600" /> Logo de la boutique
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Ce logo remplace l’icône de boutique à côté du nom TeleBoutik dans le menu et l’en-tête mobile. Image optimisée à 512 px maximum.
+            Ce logo apparaît sur l’écran de connexion, dans le menu et dans l’en-tête mobile. Image optimisée à 512 px maximum.
           </p>
         </div>
         <div className="flex items-center gap-4">

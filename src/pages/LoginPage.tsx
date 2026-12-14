@@ -1,10 +1,20 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Store, Delete, ChevronLeft, UserRound, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Delete, ChevronLeft, UserRound, ShieldCheck, ArrowRight } from 'lucide-react';
 import { useAuth, listLoginUsers, type LoginUser } from '../context/AuthContext';
+import { queryOne } from '../db/localDb';
 import { getLockStatus, formatLockDelay, userLockKey } from '../db/pinGuard';
 import { roleLabel } from '../lib/utils';
 
 const PIN_LENGTH = 4;
+const STORE_LOGO_KEY = 'teleboutik:store-logo';
+
+function readCachedLogo(): string | null {
+  try {
+    return localStorage.getItem(STORE_LOGO_KEY) || null;
+  } catch {
+    return null;
+  }
+}
 
 export default function LoginPage({ booting = false }: { booting?: boolean }) {
   const { login, store } = useAuth();
@@ -14,6 +24,7 @@ export default function LoginPage({ booting = false }: { booting?: boolean }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
+  const [storeLogo, setStoreLogo] = useState<string | null>(() => readCachedLogo());
   let cachedStoreName = '';
   try { cachedStoreName = localStorage.getItem('teleboutik:store-name') ?? ''; } catch { /* ignore */ }
 
@@ -24,6 +35,21 @@ export default function LoginPage({ booting = false }: { booting?: boolean }) {
       .then((list) => { if (!cancelled) setUsers(list); })
       .catch(() => { if (!cancelled) setError('Base locale indisponible, réessayez dans un instant'); })
       .finally(() => { if (!cancelled) setLoadingUsers(false); });
+
+    if (!booting) {
+      queryOne<{ value: string }>("SELECT value FROM settings WHERE key = 'store_logo_data_url' LIMIT 1")
+        .then((row) => {
+          if (cancelled) return;
+          const logo = row?.value || null;
+          setStoreLogo(logo);
+          try {
+            if (logo) localStorage.setItem(STORE_LOGO_KEY, logo);
+            else localStorage.removeItem(STORE_LOGO_KEY);
+          } catch { /* stockage indisponible */ }
+        })
+        .catch(() => { /* logo boutique optionnel */ });
+    }
+
     return () => { cancelled = true; };
   }, [booting]);
 
@@ -109,9 +135,19 @@ export default function LoginPage({ booting = false }: { booting?: boolean }) {
         <div className="flex flex-col justify-between bg-ink-900 p-6 sm:p-8 text-white lg:col-span-5 lg:border-r lg:border-white/10">
           <div>
             <div className="flex items-center gap-3">
-              <div className="grid h-11 w-11 place-items-center rounded-xl bg-primary-600/25 border border-primary-400/30 text-primary-300">
-                <Store className="h-5 w-5" />
-              </div>
+              {storeLogo ? (
+                <img
+                  src={storeLogo}
+                  alt="Logo de la boutique"
+                  className="h-11 w-11 shrink-0 rounded-xl bg-white object-contain p-0.5 shadow-sm ring-1 ring-white/15"
+                />
+              ) : (
+                <img
+                  src="/favicon.svg"
+                  alt="Logo TeleBoutik"
+                  className="h-11 w-11 shrink-0 rounded-xl object-contain shadow-sm ring-1 ring-white/15"
+                />
+              )}
               <div>
                 <h1 className="font-display text-xl font-bold tracking-tight text-white">TeleBoutik POS</h1>
                 <p className="text-xs font-medium text-primary-300">{store?.name ?? (cachedStoreName || 'Point de vente')}</p>
