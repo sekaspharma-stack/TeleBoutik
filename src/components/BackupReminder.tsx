@@ -23,13 +23,13 @@ export default function BackupReminder({ role }: { role: string }) {
 
   if (!visible) return null;
   return (
-    <div role="alert" className="mb-4 flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-      <DatabaseBackup className="mt-0.5 h-5 w-5 shrink-0" />
+    <div role="alert" className="mb-4 flex items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+      <DatabaseBackup className="h-4 w-4 shrink-0 text-amber-700" />
       <div className="min-w-0 flex-1">
-        <p className="font-semibold">Sauvegarde à faire</p>
-        <p className="text-xs">{label}. Une panne ou un vol du téléphone ferait perdre les données non sauvegardées.</p>
-        <button type="button" className="btn-primary mt-2" onClick={() => navigate('/settings?tab=backup')}>Sauvegarder maintenant</button>
+        <span className="font-bold">Sauvegarde recommandée · </span>
+        <span>{label}. Protège les données en exportant une copie chiffrée.</span>
       </div>
+      <button type="button" className="btn-primary btn-sm shrink-0" onClick={() => navigate('/settings?tab=backup')}>Sauvegarder</button>
       <button type="button" aria-label="Me le rappeler dans 4 heures" title="Me le rappeler dans 4 h" className="rounded-lg p-1 hover:bg-amber-100" onClick={() => { snoozeBackupReminder(4); setVisible(false); }}><X className="h-4 w-4" /></button>
     </div>
   );

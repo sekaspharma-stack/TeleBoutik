@@ -52,19 +52,21 @@ export default function SalesPage() {
   const todayCDF = todaySales.filter((s) => (s.currency_code || currency) === 'CDF').reduce((sum, s) => sum + s.total, 0);
 
   return (
-    <div>
-      <div className="mb-4">
-        <h1 className="text-2xl font-bold text-slate-800">Ventes</h1>
-        <p className="text-sm text-slate-500">
-          CA du jour : {formatCurrency(todayUSD, 'USD', 2)} · {formatCurrency(todayCDF, 'CDF', 0)} · {sales.length} ventes
-        </p>
+    <div className="space-y-4">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Ventes</h1>
+          <p className="page-subtitle tabular-nums">
+            CA du jour : {formatCurrency(todayUSD, 'USD', 2)} · {formatCurrency(todayCDF, 'CDF', 0)} · {sales.length} ventes
+          </p>
+        </div>
       </div>
 
-      <div className="card mb-4 p-4">
-        <div className="mb-2 flex items-center gap-2">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary-100 text-primary-700"><ScanLine className="h-4 w-4" /></span>
+      <div className="card p-4">
+        <div className="mb-2.5 flex items-center gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary-50 text-primary-700"><ScanLine className="h-4 w-4" /></span>
           <div>
-            <h2 className="text-sm font-bold text-slate-800">Vérifier un reçu</h2>
+            <h2 className="font-display text-sm font-bold text-slate-900">Vérifier un reçu</h2>
             <p className="text-xs text-slate-500">Saisissez ou scannez la référence imprimée sur le reçu (ex. TB2-261028-7K2M9Q-A1B2C3) ou un n° de ticket.</p>
           </div>
         </div>
@@ -86,9 +88,9 @@ export default function SalesPage() {
         {checkResult && <VerificationResult result={checkResult} onOpen={(id) => setReceiptId(id)} />}
       </div>
 
-      <div className="mb-4 flex gap-2 flex-wrap">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={search}
@@ -97,34 +99,36 @@ export default function SalesPage() {
             className="input pl-9"
           />
         </div>
-        <button onClick={() => setFilter('all')} className={filter === 'all' ? 'btn-primary' : 'btn-secondary'}>Toutes</button>
-        <button onClick={() => setFilter('completed')} className={filter === 'completed' ? 'btn-primary' : 'btn-secondary'}>Terminées</button>
-        <button onClick={() => setFilter('cancelled')} className={filter === 'cancelled' ? 'btn-primary' : 'btn-secondary'}>Annulées</button>
-        <button onClick={() => setFilter('on_credit')} className={filter === 'on_credit' ? 'btn-primary' : 'btn-secondary'}>Crédit</button>
+        <div className="segmented" role="tablist" aria-label="Filtrer les ventes">
+          <button type="button" role="tab" aria-selected={filter === 'all'} onClick={() => setFilter('all')} className={`segmented-btn ${filter === 'all' ? 'segmented-btn-active' : ''}`}>Toutes</button>
+          <button type="button" role="tab" aria-selected={filter === 'completed'} onClick={() => setFilter('completed')} className={`segmented-btn ${filter === 'completed' ? 'segmented-btn-active' : ''}`}>Terminées</button>
+          <button type="button" role="tab" aria-selected={filter === 'cancelled'} onClick={() => setFilter('cancelled')} className={`segmented-btn ${filter === 'cancelled' ? 'segmented-btn-active' : ''}`}>Annulées</button>
+          <button type="button" role="tab" aria-selected={filter === 'on_credit'} onClick={() => setFilter('on_credit')} className={`segmented-btn ${filter === 'on_credit' ? 'segmented-btn-active' : ''}`}>Crédit</button>
+        </div>
       </div>
 
       <div className="card overflow-x-auto">
-        <table className="w-full text-sm min-w-[600px]">
-          <thead className="bg-slate-50 border-b border-slate-200">
+        <table className="w-full min-w-[640px] text-sm">
+          <thead>
             <tr>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Ticket / Réf.</th>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Date</th>
-              <th className="text-right px-4 py-2.5 font-medium text-slate-600">Total</th>
-              {showMargin && <th className="text-right px-4 py-2.5 font-medium text-slate-600">Marge</th>}
-              <th className="text-center px-4 py-2.5 font-medium text-slate-600">Statut</th>
-              <th className="text-center px-4 py-2.5 font-medium text-slate-600">Actions</th>
+              <th className="px-4 py-2.5 text-left">Ticket / Réf.</th>
+              <th className="px-4 py-2.5 text-left">Date</th>
+              <th className="px-4 py-2.5 text-right">Total</th>
+              {showMargin && <th className="px-4 py-2.5 text-right">Marge</th>}
+              <th className="px-4 py-2.5 text-center">Statut</th>
+              <th className="px-4 py-2.5 text-center">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody>
             {filtered.map((sale) => (
-              <tr key={sale.id} className="hover:bg-slate-50">
-                <td className="px-4 py-2.5 font-mono text-xs">{sale.ticket_number}{sale.receipt_ref && <span className="block text-[10px] text-slate-400">{sale.receipt_ref}</span>}</td>
-                <td className="px-4 py-2.5 text-slate-500 text-xs">{formatDateTime(sale.sale_date)}</td>
-                <td className="px-4 py-2.5 text-right font-medium text-slate-800">
+              <tr key={sale.id}>
+                <td className="px-4 py-2.5 font-mono text-xs font-medium text-slate-800">{sale.ticket_number}{sale.receipt_ref && <span className="block text-[10px] font-normal text-slate-400">{sale.receipt_ref}</span>}</td>
+                <td className="px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(sale.sale_date)}</td>
+                <td className="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">
                   {formatCurrency(sale.total, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}
                 </td>
                 {showMargin && (
-                  <td className="px-4 py-2.5 text-right text-success-600 font-medium">
+                  <td className="px-4 py-2.5 text-right font-semibold text-success-600 tabular-nums">
                     {formatCurrency(sale.total - sale.total_cost, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}
                   </td>
                 )}
@@ -139,51 +143,54 @@ export default function SalesPage() {
                   </span>
                 </td>
                 <td className="px-4 py-2.5 text-center">
-                  <button onClick={() => setReceiptId(sale.id)} title="Voir le reçu" aria-label="Voir le reçu" className="text-slate-400 hover:text-primary-600 p-1">
-                    <FileText className="w-4 h-4" />
-                  </button>
-                  <button onClick={() => setSelected(sale.id)} title="Détail de la vente" aria-label="Détail de la vente" className="text-slate-400 hover:text-primary-600 p-1 ml-1">
-                    <Eye className="w-4 h-4" />
-                  </button>
-                  {canCancel && sale.status === 'completed' && (
-                    <button
-                      disabled={cancellingId !== null}
-                      onClick={async () => {
-                        if (cancellingId) return; // verrou : une seule annulation à la fois
-                        if (!confirm('Annuler cette vente? Une contre-passation sera créée.')) return;
-                        const reason = window.prompt('Motif obligatoire de l’annulation :');
-                        if (!reason?.trim()) return;
-                        // Le propriétaire peut annuler seul. Toute autre personne doit obtenir l'accord explicite du propriétaire.
-                        const ownerPin = user.role === 'owner' ? null : window.prompt('PIN du PROPRIÉTAIRE pour confirmer cette annulation :');
-                        if (user.role !== 'owner' && !ownerPin) return;
-                        setCancellingId(sale.id);
-                        try {
-                          if (user.role !== 'owner' && ownerPin) {
-                            await approveOwnerSensitiveAction({ storeId: sale.store_id, action: 'sale_cancel', targetId: sale.id, requesterId: user.id, ownerPin, reason: reason.trim() });
-                          }
-                          const result = await cancelSale(sale.id, reason.trim(), user);
-                          await loadSales();
-                          if (result.warnings.length) window.alert(result.warnings.join('\n'));
-                        }
-                        catch (e) { window.alert(e instanceof Error ? e.message : 'Annulation impossible'); }
-                        finally { setCancellingId(null); }
-                      }}
-                      title="Annuler la vente"
-                      aria-label="Annuler la vente"
-                      className="text-slate-400 hover:text-error-600 p-1 ml-1 disabled:opacity-40"
-                    >
-                      {cancellingId === sale.id ? <span className="spinner inline-block" /> : <Ban className="w-4 h-4" />}
+                  <div className="inline-flex items-center gap-1">
+                    <button type="button" onClick={() => setReceiptId(sale.id)} title="Voir le reçu" aria-label="Voir le reçu" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-primary-600">
+                      <FileText className="w-4 h-4" />
                     </button>
-                  )}
+                    <button type="button" onClick={() => setSelected(sale.id)} title="Détail de la vente" aria-label="Détail de la vente" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-primary-600">
+                      <Eye className="w-4 h-4" />
+                    </button>
+                    {canCancel && sale.status === 'completed' && (
+                      <button
+                        type="button"
+                        disabled={cancellingId !== null}
+                        onClick={async () => {
+                          if (cancellingId) return; // verrou : une seule annulation à la fois
+                          if (!confirm('Annuler cette vente? Une contre-passation sera créée.')) return;
+                          const reason = window.prompt('Motif obligatoire de l’annulation :');
+                          if (!reason?.trim()) return;
+                          // Le propriétaire peut annuler seul. Toute autre personne doit obtenir l'accord explicite du propriétaire.
+                          const ownerPin = user.role === 'owner' ? null : window.prompt('PIN du PROPRIÉTAIRE pour confirmer cette annulation :');
+                          if (user.role !== 'owner' && !ownerPin) return;
+                          setCancellingId(sale.id);
+                          try {
+                            if (user.role !== 'owner' && ownerPin) {
+                              await approveOwnerSensitiveAction({ storeId: sale.store_id, action: 'sale_cancel', targetId: sale.id, requesterId: user.id, ownerPin, reason: reason.trim() });
+                            }
+                            const result = await cancelSale(sale.id, reason.trim(), user);
+                            await loadSales();
+                            if (result.warnings.length) window.alert(result.warnings.join('\n'));
+                          }
+                          catch (e) { window.alert(e instanceof Error ? e.message : 'Annulation impossible'); }
+                          finally { setCancellingId(null); }
+                        }}
+                        title="Annuler la vente"
+                        aria-label="Annuler la vente"
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-error-600 disabled:opacity-40"
+                      >
+                        {cancellingId === sale.id ? <span className="spinner inline-block" /> : <Ban className="w-4 h-4" />}
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
         {filtered.length === 0 && (
-          <div className="p-8 text-center text-slate-400 text-sm">
-            <Receipt className="w-10 h-10 mx-auto mb-2 opacity-30" />
-            Aucune vente
+          <div className="p-10 text-center text-sm text-slate-400">
+            <Receipt className="mx-auto mb-2 h-9 w-9 opacity-30" />
+            Aucune vente correspondante
           </div>
         )}
       </div>
@@ -210,15 +217,15 @@ function VerificationResult({ result, onOpen }: { result: ReceiptVerification; o
   const cur = sale ? (sale.currency_code || store?.currency || 'USD') : 'USD';
   return (
     <div className={`mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${map.cls}`} role="status">
-      <div className="flex min-w-0 items-start gap-2">
+      <div className="flex min-w-0 items-start gap-2.5">
         <Icon className="mt-0.5 h-5 w-5 shrink-0" />
         <div className="min-w-0">
           <p className="text-sm font-bold">{map.title}</p>
           <p className="text-xs opacity-90">{map.text}</p>
-          {sale && <p className="mt-1 text-xs font-semibold">N° {sale.ticket_number} · {formatDateTime(sale.sale_date)} · {formatCurrency(sale.total, cur, cur === 'CDF' ? 0 : 2)}{sale.status === 'cancelled' ? ' · ANNULÉE' : ''}</p>}
+          {sale && <p className="mt-1 font-mono text-xs font-semibold tabular-nums">N° {sale.ticket_number} · {formatDateTime(sale.sale_date)} · {formatCurrency(sale.total, cur, cur === 'CDF' ? 0 : 2)}{sale.status === 'cancelled' ? ' · ANNULÉE' : ''}</p>}
         </div>
       </div>
-      {sale && <button type="button" onClick={() => onOpen(sale.id)} className="btn-secondary !min-h-9 !py-1.5 text-xs">Afficher le reçu</button>}
+      {sale && <button type="button" onClick={() => onOpen(sale.id)} className="btn-secondary btn-sm">Afficher le reçu</button>}
     </div>
   );
 }
@@ -241,61 +248,60 @@ function SaleDetailModal({ saleId, onClose }: { saleId: string; onClose: () => v
   if (!sale || !store) return null;
   const showMargin = user && canSeeMargin(user.role);
   const currency = store.currency;
-  const decimals = store.currency_decimals;
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg animate-scale-in max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
           <div>
-            <h2 className="text-lg font-semibold text-slate-800">Détail vente</h2>
-            <p className="text-xs font-mono text-slate-400">{sale.ticket_number}</p>
+            <h2 className="font-display text-base font-bold text-slate-900">Détail vente</h2>
+            <p className="font-mono text-xs text-slate-400">{sale.ticket_number}</p>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+          <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-4 space-y-3">
-          <div className="text-sm text-slate-500">{formatDateTime(sale.sale_date)}</div>
+        <div className="space-y-4 p-5">
+          <div className="text-xs font-medium text-slate-500 tabular-nums">{formatDateTime(sale.sale_date)}</div>
           <table className="w-full text-sm">
-            <thead className="text-xs text-slate-400">
-              <tr><th className="text-left pb-1">Produit</th><th className="text-right pb-1">Qté</th><th className="text-right pb-1">Prix</th><th className="text-right pb-1">Total</th></tr>
+            <thead>
+              <tr><th className="pb-2 text-left">Produit</th><th className="pb-2 text-right">Qté</th><th className="pb-2 text-right">Prix</th><th className="pb-2 text-right">Total</th></tr>
             </thead>
             <tbody>
               {lines.map((l) => (
-                <tr key={l.id} className="border-t border-slate-100">
-                  <td className="py-1.5">{l.product_name}</td>
-                  <td className="text-right">{l.quantity}</td>
-                  <td className="text-right">{formatCurrency(l.unit_price, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</td>
-                  <td className="text-right font-medium">{formatCurrency(l.line_total, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</td>
+                <tr key={l.id}>
+                  <td className="py-2 font-medium text-slate-800">{l.product_name}</td>
+                  <td className="py-2 text-right tabular-nums">{l.quantity}</td>
+                  <td className="py-2 text-right tabular-nums">{formatCurrency(l.unit_price, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</td>
+                  <td className="py-2 text-right font-semibold tabular-nums">{formatCurrency(l.line_total, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <div className="border-t border-slate-200 pt-2 space-y-1">
-            <div className="flex justify-between text-sm"><span className="text-slate-500">Sous-total</span><span>{formatCurrency(sale.subtotal, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span></div>
-            {sale.discount > 0 && <div className="flex justify-between text-sm"><span className="text-slate-500">Remise</span><span>-{formatCurrency(sale.discount, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span></div>}
-            {sale.tax_amount > 0 && <div className="flex justify-between text-sm"><span className="text-slate-500">TVA</span><span>{formatCurrency(sale.tax_amount, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span></div>}
-            <div className="flex justify-between text-base font-bold"><span>Total</span><span className="text-primary-700">{formatCurrency(sale.total, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span></div>
+          <div className="space-y-1.5 border-t border-slate-200 pt-3">
+            <div className="flex justify-between text-sm"><span className="text-slate-500">Sous-total</span><span className="tabular-nums">{formatCurrency(sale.subtotal, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span></div>
+            {sale.discount > 0 && <div className="flex justify-between text-sm"><span className="text-slate-500">Remise</span><span className="tabular-nums">-{formatCurrency(sale.discount, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span></div>}
+            {sale.tax_amount > 0 && <div className="flex justify-between text-sm"><span className="text-slate-500">TVA</span><span className="tabular-nums">{formatCurrency(sale.tax_amount, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span></div>}
+            <div className="flex justify-between font-display text-base font-bold"><span>Total</span><span className="text-primary-700 tabular-nums">{formatCurrency(sale.total, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span></div>
           </div>
-          <div className="border-t border-slate-200 pt-2">
-            <p className="text-xs text-slate-400 mb-1">Paiements</p>
+          <div className="space-y-1 border-t border-slate-200 pt-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Paiements</p>
             {payments.map((p) => (
               <div key={p.id} className="flex justify-between text-sm">
                 <span>{paymentLabel(p.payment_method)}{p.reference ? ` (${p.reference})` : ''}</span>
-                <span>{formatCurrency(p.original_amount ?? p.amount, p.currency_code || sale.currency_code || currency, (p.currency_code || sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span>
+                <span className="font-medium tabular-nums">{formatCurrency(p.original_amount ?? p.amount, p.currency_code || sale.currency_code || currency, (p.currency_code || sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span>
               </div>
             ))}
           </div>
           {showMargin && (
-            <div className="border-t border-slate-200 pt-2">
+            <div className="space-y-1 border-t border-slate-200 pt-3">
               <div className="flex justify-between text-sm">
                 <span className="text-slate-500">Coût (COGS)</span>
-                <span>{formatCurrency(sale.total_cost, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span>
+                <span className="tabular-nums">{formatCurrency(sale.total_cost, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span>
               </div>
               <div className="flex justify-between text-sm font-bold text-success-600">
                 <span>Marge brute</span>
-                <span>{formatCurrency(sale.total - sale.total_cost, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span>
+                <span className="tabular-nums">{formatCurrency(sale.total - sale.total_cost, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}</span>
               </div>
             </div>
           )}

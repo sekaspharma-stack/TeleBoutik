@@ -10,6 +10,113 @@ export default function CabinsPage(){const {user,store}=useAuth();const [rows,se
  const save=async(e:FormEvent)=>{e.preventDefault();setError('');const n=Number(register);if(!name.trim()||!Number.isInteger(n)||n<1){setError('Saisis un nom et un numéro de cabine valide.');return}setBusy(true);const id=generateId();try{await execute('INSERT INTO cabins (id,store_id,name,register_number,assigned_user_id,status,created_at) VALUES ($1,$2,$3,$4,$5,\'active\',$6)',[id,store.id,name.trim(),n,assigned||null,now()]);await addAuditLog(user,'cabin','create',null,{id,name:name.trim(),register_number:n,assigned_user_id:assigned||null});scheduleLocalTableSync('cabins',id);setName('');setRegister('');setAssigned('');await load()}catch(err){setError(`Cabine non enregistrée : ${err instanceof Error?err.message:String(err)}`)}finally{setBusy(false)}};
  const toggle=async(c:Cabin)=>{const status=c.status==='active'?'inactive':'active';try{await execute('UPDATE cabins SET status=$1 WHERE id=$2',[status,c.id]);await addAuditLog(user,'cabin','status',c,{status});scheduleLocalTableSync('cabins',c.id);await load()}catch(err){setError(err instanceof Error?err.message:String(err))}};
  const assign=async(c:Cabin,uid:string)=>{try{await execute('UPDATE cabins SET assigned_user_id=$1 WHERE id=$2',[uid||null,c.id]);await addAuditLog(user,'cabin','assign',c,{assigned_user_id:uid||null});scheduleLocalTableSync('cabins',c.id);await load()}catch(err){setError(err instanceof Error?err.message:String(err))}};
- return <div className="space-y-5"><div className="flex items-center gap-3"><div className="p-3 rounded-xl bg-primary-50 text-primary-700"><Store className="w-6 h-6"/></div><div><h1 className="text-2xl font-bold text-slate-800">Cabines & agents</h1><p className="text-sm text-slate-500">Registres de caisse et attribution des agents dans ce point de vente</p></div></div>{error&&<div className="p-3 rounded-lg bg-red-50 text-red-700 text-sm flex gap-2"><AlertTriangle className="w-4 h-4"/>{error}</div>}
- <form onSubmit={save} className="card p-4 grid grid-cols-1 sm:grid-cols-4 gap-3"><div><label className="label">Nom de la cabine</label><input className="input" value={name} onChange={e=>setName(e.target.value)} placeholder="Cabine principale" required/></div><div><label className="label">N° registre de caisse</label><input className="input" type="number" min="1" value={register} onChange={e=>setRegister(e.target.value)} required/></div><div><label className="label">Agent attribué</label><select className="input" value={assigned} onChange={e=>setAssigned(e.target.value)}><option value="">Non attribué</option>{users.map(u=><option key={u.id} value={u.id}>{u.name} — {u.role}</option>)}</select></div><div className="flex items-end"><button className="btn-primary w-full" disabled={busy}><Plus className="inline w-4 h-4 mr-1"/>Créer la cabine</button></div></form>
- <div className="card p-4"><h2 className="font-semibold mb-3">Cabines enregistrées ({rows.length})</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-slate-500 border-b"><th className="p-2">Cabine</th><th className="p-2">Registre</th><th className="p-2">Agent attribué</th><th className="p-2">Statut</th><th className="p-2">Actions</th></tr></thead><tbody>{rows.map(c=><tr className="border-b" key={c.id}><td className="p-2 font-medium">{c.name}</td><td className="p-2">{c.register_number}</td><td className="p-2"><select className="input min-w-40" value={c.assigned_user_id||''} onChange={e=>void assign(c,e.target.value)}><option value="">Non attribué</option>{users.map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></td><td className="p-2">{c.status==='active'?'Active':'Inactive'}</td><td className="p-2"><button className="btn-secondary text-xs" onClick={()=>void toggle(c)}><Power className="inline w-3 h-3 mr-1"/>{c.status==='active'?'Désactiver':'Activer'}</button></td></tr>)}{!rows.length&&<tr><td colSpan={5} className="p-6 text-center text-slate-400">Aucune cabine configurée.</td></tr>}</tbody></table></div><p className="text-xs text-slate-500 mt-3"><Users className="inline w-3 h-3 mr-1"/>Cette première version gère les registres de caisse au sein d’un magasin. La séparation de plusieurs établissements Firebase doit être validée avant usage multi-sites.</p></div></div>}
+  return (
+    <div className="space-y-5">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title flex items-center gap-2.5">
+            <Store className="h-6 w-6 text-primary-600" />
+            Cabines &amp; agents
+          </h1>
+          <p className="page-subtitle">Registres de caisse et attribution des agents dans ce point de vente</p>
+        </div>
+      </div>
+
+      {error && (
+        <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <form onSubmit={save} className="card grid grid-cols-1 gap-3 p-4 sm:grid-cols-4">
+        <div>
+          <label className="label">Nom de la cabine</label>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Cabine principale" required />
+        </div>
+        <div>
+          <label className="label">N° registre de caisse</label>
+          <input className="input font-mono tabular-nums" type="number" min="1" value={register} onChange={(e) => setRegister(e.target.value)} required />
+        </div>
+        <div>
+          <label className="label">Agent attribué</label>
+          <select className="input" value={assigned} onChange={(e) => setAssigned(e.target.value)}>
+            <option value="">Non attribué</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name} — {u.role}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex items-end">
+          <button className="btn-primary w-full" disabled={busy}>
+            <Plus className="h-4 w-4" />
+            Créer la cabine
+          </button>
+        </div>
+      </form>
+
+      <div className="card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <h2 className="font-display text-base font-bold text-slate-900">Cabines enregistrées ({rows.length})</h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left">
+                <th className="px-4 py-2.5">Cabine</th>
+                <th className="px-4 py-2.5">Registre</th>
+                <th className="px-4 py-2.5">Agent attribué</th>
+                <th className="px-4 py-2.5">Statut</th>
+                <th className="px-4 py-2.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.id}>
+                  <td className="px-4 py-2.5 font-semibold text-slate-900">{c.name}</td>
+                  <td className="px-4 py-2.5 font-mono tabular-nums text-slate-600">#{c.register_number}</td>
+                  <td className="px-4 py-2.5">
+                    <select className="input min-w-44" value={c.assigned_user_id || ''} onChange={(e) => void assign(c, e.target.value)}>
+                      <option value="">Non attribué</option>
+                      {users.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className={c.status === 'active' ? 'badge-success' : 'badge-slate'}>
+                      {c.status === 'active' ? 'Active' : 'Inactive'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => void toggle(c)}>
+                      <Power className="h-3.5 w-3.5" />
+                      {c.status === 'active' ? 'Désactiver' : 'Activer'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {!rows.length && (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-400">
+                    Aucune cabine configurée.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="border-t border-slate-100 px-4 py-3 text-xs text-slate-500 flex items-start gap-2">
+          <Users className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+          <span>
+            Cette première version gère les registres de caisse au sein d’un magasin. La séparation de plusieurs établissements Firebase doit être validée avant usage multi-sites.
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

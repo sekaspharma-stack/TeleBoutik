@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import { useSync } from '../context/SyncContext';
 
 /**
- * Barre commune des historiques de ventes de services (même esprit que l'historique des Ventes) :
- * résumé du jour, recherche, filtres par statut et bouton « Actualiser » (télécharge les ventes des autres appareils).
+ * Barre commune des historiques de ventes de services :
+ * résumé du jour, recherche, onglets segmentés par statut et synchronisation manuelle.
  */
 export default function ServiceHistoryBar({ search, onSearch, placeholder, filter, onFilter, filters, summary }: {
   search: string;
@@ -19,18 +19,36 @@ export default function ServiceHistoryBar({ search, onSearch, placeholder, filte
   const isRefreshing = useSync((state) => state.isRefreshing);
   const refreshMessage = useSync((state) => state.refreshMessage);
   return (
-    <div className="p-4 border-b border-slate-200 space-y-3">
-      {summary && <p className="text-sm text-slate-600">{summary}</p>}
-      <div className="flex gap-2 flex-wrap">
+    <div className="border-b border-slate-200 px-4 py-3.5 space-y-3">
+      {summary && <p className="text-xs font-medium text-slate-600">{summary}</p>}
+      <div className="flex flex-wrap items-center gap-2.5">
         <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input type="text" className="input pl-9" value={search} onChange={(e) => onSearch(e.target.value)} placeholder={placeholder} />
         </div>
-        {filters.map((f) => (
-          <button key={f.value} type="button" onClick={() => onFilter(f.value)} className={filter === f.value ? 'btn-primary' : 'btn-secondary'}>{f.label}</button>
-        ))}
-        <button type="button" onClick={() => void refreshData()} disabled={isRefreshing} className="btn-secondary" title={refreshMessage || 'Télécharger les dernières ventes de tous les utilisateurs'}>
-          <RefreshCw className={`w-4 h-4 inline mr-1 ${isRefreshing ? 'animate-spin' : ''}`} />Actualiser
+        <div className="segmented" role="tablist">
+          {filters.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              role="tab"
+              aria-selected={filter === f.value}
+              onClick={() => onFilter(f.value)}
+              className="segmented-btn"
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => void refreshData()}
+          disabled={isRefreshing}
+          className="btn-secondary"
+          title={refreshMessage || 'Télécharger les dernières ventes de tous les utilisateurs'}
+        >
+          <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+          <span>Actualiser</span>
         </button>
       </div>
       {refreshMessage && <p className="text-xs text-slate-500" role="status">{refreshMessage}</p>}

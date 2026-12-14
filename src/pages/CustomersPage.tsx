@@ -49,55 +49,55 @@ export default function CustomersPage() {
   });
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
+    <div className="space-y-4">
+      <div className="page-header">
         <div>
-          <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
-            <Users className="w-6 h-6 text-primary-600" /> Clients
+          <h1 className="page-title flex items-center gap-2.5">
+            <Users className="h-6 w-6 text-primary-600" /> Clients
           </h1>
-          <p className="text-sm text-slate-500">{customers.length} clients enregistrés</p>
+          <p className="page-subtitle tabular-nums">{customers.length} clients enregistrés</p>
         </div>
-        <button onClick={() => setShowAdd(true)} className="btn-primary">
+        <button type="button" onClick={() => setShowAdd(true)} className="btn-primary shrink-0">
           <Plus className="w-4 h-4" /> Nouveau client
         </button>
       </div>
 
-      <div className="mb-4 relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+      <div className="relative max-w-md">
+        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Nom ou téléphone..."
-          className="input pl-9 max-w-md"
+          className="input pl-9"
         />
       </div>
 
       <div className="card overflow-x-auto">
-        <table className="w-full text-sm min-w-[500px]">
-          <thead className="bg-slate-50 border-b border-slate-200">
+        <table className="w-full min-w-[540px] text-sm">
+          <thead>
             <tr>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Nom</th>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Téléphone</th>
-              <th className="text-right px-4 py-2.5 font-medium text-slate-600">Limite crédit</th>
-              <th className="text-right px-4 py-2.5 font-medium text-slate-600">Solde dû</th>
+              <th className="px-4 py-2.5 text-left">Nom</th>
+              <th className="px-4 py-2.5 text-left">Téléphone</th>
+              <th className="px-4 py-2.5 text-right">Limite crédit</th>
+              <th className="px-4 py-2.5 text-right">Solde dû</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody>
             {filtered.map((c) => {
               const debts = debtsByCustomer[c.id] ?? [];
               const hasDebts = debts.length > 0 || c.outstanding_balance > 0;
               return (
-                <tr key={c.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-2.5 font-medium text-slate-800">{c.name}</td>
-                  <td className="px-4 py-2.5 text-slate-500 flex items-center gap-1">
-                    <Phone className="w-3.5 h-3.5" /> {c.phone || '—'}
+                <tr key={c.id}>
+                  <td className="px-4 py-2.5 font-semibold text-slate-900">{c.name}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-slate-500">
+                    <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5 text-slate-400" /> {c.phone || '—'}</span>
                   </td>
-                  <td className="px-4 py-2.5 text-right text-slate-600">{formatCurrency(c.credit_limit, currency, decimals)}</td>
-                  <td className="px-4 py-2.5 text-right">
+                  <td className="px-4 py-2.5 text-right text-slate-600 tabular-nums">{formatCurrency(c.credit_limit, currency, decimals)}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">
                     {hasDebts ? (
-                      <span className="font-medium text-error-600 flex items-center justify-end gap-1 flex-wrap">
-                        <Wallet className="w-3.5 h-3.5 shrink-0" />
+                      <span className="inline-flex flex-wrap items-center justify-end gap-1 font-semibold text-error-600">
+                        <Wallet className="h-3.5 w-3.5 shrink-0" />
                         {debts.length > 0
                           ? debts.map((d) => formatCurrency(d.balance, d.currency_code, d.currency_code === 'CDF' ? 0 : 2)).join(' · ')
                           : formatCurrency(c.outstanding_balance, currency, decimals)}
@@ -112,8 +112,8 @@ export default function CustomersPage() {
           </tbody>
         </table>
         {filtered.length === 0 && (
-          <div className="p-8 text-center text-slate-400 text-sm">
-            <Users className="w-10 h-10 mx-auto mb-2 opacity-30" />
+          <div className="p-10 text-center text-sm text-slate-400">
+            <Users className="mx-auto mb-2 h-9 w-9 opacity-30" />
             Aucun client
           </div>
         )}
@@ -153,25 +153,25 @@ function AddCustomerModal({ onSaved, onClose, currentUser, defaultCreditLimit }:
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm animate-scale-in" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-800">Nouveau client</h2>
-          <button onClick={onClose}><X className="w-5 h-5 text-slate-400" /></button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <h2 className="font-display text-base font-bold text-slate-900">Nouveau client</h2>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="h-5 w-5" /></button>
         </div>
-        <div className="p-4 space-y-3">
-          {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">{error}</div>}
+        <div className="space-y-3 p-5">
+          {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">{error}</div>}
           <div>
             <label className="label">Nom (requis)</label>
             <input value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="Moussa Diallo" />
           </div>
           <div>
             <label className="label">Téléphone</label>
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} className="input" placeholder="+243 ..." />
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} className="input font-mono" placeholder="+243 ..." />
           </div>
           <div>
             <label className="label">Limite de crédit</label>
-            <input type="number" value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} className="input" />
+            <input type="number" value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} className="input tabular-nums" />
           </div>
           <LoadingButton onClick={handleSave} disabled={!name.trim()} loadingText="Enregistrement…" className="btn-primary w-full">Enregistrer</LoadingButton>
         </div>

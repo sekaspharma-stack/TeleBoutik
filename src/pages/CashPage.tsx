@@ -278,97 +278,99 @@ export default function CashPage() {
   };
 
   return (
-    <div>
-      <div className="mb-4">
-        <h1 className="text-2xl font-bold text-slate-800">Caisse</h1>
-        <p className="text-sm text-slate-500">Gestion des sessions et mouvements de caisse</p>
+    <div className="space-y-5">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Caisse</h1>
+          <p className="page-subtitle">Gestion des sessions et mouvements de trésorerie</p>
+        </div>
       </div>
 
       {cashSession ? (
         <div className="space-y-4">
-          <div className="card p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-10 h-10 bg-success-100 rounded-full flex items-center justify-center">
-                  <Unlock className="w-5 h-5 text-success-600" />
+          <div className="card p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-success-500/30 bg-success-50 text-success-600">
+                  <Unlock className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="font-semibold text-slate-800">Caisse ouverte{sharedSession?.user_name ? ` par ${sharedSession.user_name}` : ''}</p>
-                  <p className="text-xs text-slate-400">Depuis {formatDateTime(cashSession.opened_at)} · caisse commune à tous les utilisateurs</p>
+                  <p className="font-display text-sm font-bold text-slate-900">Caisse ouverte{sharedSession?.user_name ? ` par ${sharedSession.user_name}` : ''}</p>
+                  <p className="text-xs text-slate-500 tabular-nums">Depuis {formatDateTime(cashSession.opened_at)} · caisse commune à tous les utilisateurs</p>
                 </div>
               </div>
-              <div className="flex gap-2">
-                <button onClick={() => setShowRestock(true)} className="btn-primary">
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setShowRestock(true)} className="btn-primary">
                   <PackagePlus className="w-4 h-4" /> Réapprovisionner
                 </button>
-                <button onClick={() => setShowMovement(true)} className="btn-secondary">
+                <button type="button" onClick={() => setShowMovement(true)} className="btn-secondary">
                   <Plus className="w-4 h-4" /> Mouvement
                 </button>
-                <button onClick={() => setShowExchange(true)} className="btn-secondary">USD → CDF</button>
-                <button onClick={() => setShowClose(true)} className="btn-danger">
+                <button type="button" onClick={() => setShowExchange(true)} className="btn-secondary">USD → CDF</button>
+                <button type="button" onClick={() => setShowClose(true)} className="btn-danger">
                   <Lock className="w-4 h-4" /> Clôturer
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3 mb-3">
-              <MoneyCard title="Espèces physiques" subtitle="Tiroir-caisse" icon={Coins} usd={physicalUsd} cdf={physicalCdf} from="#0F766E" to="#2DD4BF" />
-              <MoneyCard title="Airtel Money (e-float)" subtitle="Solde virtuel" icon={Smartphone} usd={mobileUsd} cdf={mobileCdf} from="#B91C1C" to="#F87171" />
+            <div className="mb-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+              <MoneyCard title="Espèces physiques" subtitle="Tiroir-caisse" icon={Coins} usd={physicalUsd} cdf={physicalCdf} from="#0b2d31" to="#114147" />
+              <MoneyCard title="Airtel Money (e-float)" subtitle="Solde virtuel" icon={Smartphone} usd={mobileUsd} cdf={mobileCdf} from="#3a181e" to="#522129" />
               <MoneyCard
                 title="Total disponible"
                 subtitle="Espèces + Airtel Money"
                 icon={Landmark}
                 usd={totalUsd}
                 cdf={totalCdf}
-                from="#1D4ED8"
-                to="#818CF8"
+                from="#112236"
+                to="#18314d"
                 grandTotalUsd={exchangeRate > 0 ? totalUsdEquivalent : null}
                 grandTotalNote={exchangeRate > 0 ? <>USD + CDF converti ({formatCurrency(totalCdf / exchangeRate, 'USD', 2)}) · taux {exchangeRate.toLocaleString('fr-FR')} CDF/USD</> : undefined}
               />
             </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <SoftMoneyCard title="Fond d'ouverture" subtitle="Espèces au départ" icon={Sunrise} usd={cashBy('USD', 'opening')} cdf={cashBy('CDF', 'opening')} color="#64748B" />
-              <SoftMoneyCard title="Entrées" subtitle="Espèces encaissées" icon={ArrowDownCircle} usd={cashBy('USD', 'in')} cdf={cashBy('CDF', 'in')} color="#16A34A" />
-              <SoftMoneyCard title="Sorties" subtitle="Espèces décaissées" icon={ArrowUpCircle} usd={cashBy('USD', 'out')} cdf={cashBy('CDF', 'out')} color="#DC2626" />
+              <SoftMoneyCard title="Fond d'ouverture" subtitle="Espèces au départ" icon={Sunrise} usd={cashBy('USD', 'opening')} cdf={cashBy('CDF', 'opening')} color="#475569" />
+              <SoftMoneyCard title="Entrées" subtitle="Espèces encaissées" icon={ArrowDownCircle} usd={cashBy('USD', 'in')} cdf={cashBy('CDF', 'in')} color="#15803d" />
+              <SoftMoneyCard title="Sorties" subtitle="Espèces décaissées" icon={ArrowUpCircle} usd={cashBy('USD', 'out')} cdf={cashBy('CDF', 'out')} color="#b91c1c" />
             </div>
 
-            <div className="mt-3 bg-primary-50 rounded-lg p-3 flex items-center justify-between">
-              <span className="text-sm font-medium text-primary-700">Solde théorique des espèces</span>
-              <div className="text-right text-primary-700">
-                <div className="font-bold">{formatCurrency(physicalUsd, 'USD', 2)} · {formatCurrency(physicalCdf, 'CDF', 0)}</div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-200/80 bg-primary-50/70 px-4 py-3">
+              <span className="text-sm font-semibold text-primary-800">Solde théorique des espèces</span>
+              <div className="text-right text-primary-800 tabular-nums">
+                <div className="font-display font-bold">{formatCurrency(physicalUsd, 'USD', 2)} · {formatCurrency(physicalCdf, 'CDF', 0)}</div>
                 {exchangeRate > 0
-                  ? <div className="text-xs">CDF converti : ≈ {formatCurrency(physicalCdf / exchangeRate, 'USD', 2)} · <strong className="text-base">Total ≈ {formatCurrency(physicalUsd + physicalCdf / exchangeRate, 'USD', 2)}</strong> <span className="text-primary-500">(taux {exchangeRate.toLocaleString('fr-FR')})</span></div>
+                  ? <div className="text-xs">CDF converti : ≈ {formatCurrency(physicalCdf / exchangeRate, 'USD', 2)} · <strong className="font-display text-sm">Total ≈ {formatCurrency(physicalUsd + physicalCdf / exchangeRate, 'USD', 2)}</strong> <span className="text-primary-600">(taux {exchangeRate.toLocaleString('fr-FR')})</span></div>
                   : <div className="text-xs text-amber-700">Taux USD/CDF introuvable (Paramètres → Finance)</div>}
               </div>
             </div>
           </div>
 
           <div className="card overflow-hidden">
-            <div className="p-3 border-b border-slate-200">
-              <h3 className="font-semibold text-slate-700 text-sm">Mouvements récents</h3>
+            <div className="border-b border-slate-200 px-4 py-3">
+              <h3 className="font-display text-sm font-bold text-slate-900">Mouvements récents</h3>
             </div>
             <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[500px]">
-              <thead className="bg-slate-50 border-b border-slate-200">
+            <table className="w-full min-w-[540px] text-sm">
+              <thead>
                 <tr>
-                  <th className="text-left px-4 py-2 font-medium text-slate-600">Heure</th>
-                  <th className="text-left px-4 py-2 font-medium text-slate-600">Type</th>
-                  <th className="text-left px-4 py-2 font-medium text-slate-600">Mode</th>
-                  <th className="text-right px-4 py-2 font-medium text-slate-600">Montant</th>
+                  <th className="px-4 py-2.5 text-left">Heure</th>
+                  <th className="px-4 py-2.5 text-left">Type</th>
+                  <th className="px-4 py-2.5 text-left">Mode</th>
+                  <th className="px-4 py-2.5 text-right">Montant</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {movements.map((m) => (
-                  <tr key={m.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2 text-xs text-slate-500">{formatDateTime(m.created_at)}</td>
-                    <td className="px-4 py-2">
-                      <span className="flex items-center gap-1 text-slate-700">
-                        {m.direction === 'in' ? <ArrowDownCircle className="w-3.5 h-3.5 text-success-500" /> : <ArrowUpCircle className="w-3.5 h-3.5 text-error-500" />}
+                  <tr key={m.id}>
+                    <td className="px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(m.created_at)}</td>
+                    <td className="px-4 py-2.5">
+                      <span className="flex items-center gap-1.5 text-slate-800">
+                        {m.direction === 'in' ? <ArrowDownCircle className="h-3.5 w-3.5 shrink-0 text-success-500" /> : <ArrowUpCircle className="h-3.5 w-3.5 shrink-0 text-error-500" />}
                         {m.reason}
                       </span>
                     </td>
-                    <td className="px-4 py-2 text-xs text-slate-500">{paymentLabel(m.payment_method)}</td>
-                    <td className={`px-4 py-2 text-right font-medium ${m.direction === 'in' ? 'text-success-600' : 'text-error-600'}`}>
+                    <td className="px-4 py-2.5 text-xs text-slate-500">{paymentLabel(m.payment_method)}</td>
+                    <td className={`px-4 py-2.5 text-right font-semibold tabular-nums ${m.direction === 'in' ? 'text-success-600' : 'text-error-600'}`}>
                       {m.direction === 'in' ? '+' : '-'}{formatCurrency(Number(m.original_amount || m.amount), m.currency_code || currency, (m.currency_code || currency) === 'CDF' ? 0 : 2)}{m.currency_code && m.currency_code !== currency ? (exchangeRate > 0 ? ` (≈ ${formatCurrency(m.currency_code === 'USD' ? Number(m.original_amount || m.amount) * (currency === 'CDF' ? exchangeRate : 1 / exchangeRate) : Number(m.original_amount || m.amount) * (currency === 'USD' ? 1 / exchangeRate : exchangeRate), currency, decimals)})` : ' (équivalent indisponible : taux USD/CDF à configurer)') : ''}
                     </td>
                   </tr>
@@ -379,26 +381,26 @@ export default function CashPage() {
           </div>
         </div>
       ) : (
-        <div className="card p-8 text-center">
-          <Wallet className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500 mb-4">Aucune session de caisse ouverte</p>
-          <button onClick={() => setShowOpen(true)} className="btn-primary">
+        <div className="card p-10 text-center">
+          <Wallet className="mx-auto mb-3 h-11 w-11 text-slate-300" />
+          <p className="mb-4 text-sm font-medium text-slate-600">Aucune session de caisse ouverte</p>
+          <button type="button" onClick={() => setShowOpen(true)} className="btn-primary">
             <Unlock className="w-4 h-4" /> Ouvrir la caisse
           </button>
         </div>
       )}
 
-      <div className="mt-6 card overflow-hidden">
-        <div className="p-3 border-b border-slate-200"><h3 className="font-semibold text-slate-700 text-sm">Échanges de devises (séparés des ventes)</h3><p className="text-xs text-slate-500">Ces opérations ne sont pas ajoutées au chiffre d’affaires des marchandises.</p></div>
-        <div className="overflow-x-auto"><table className="w-full text-sm min-w-[500px]"><thead className="bg-slate-50 border-b"><tr><th className="text-left px-4 py-2">Date</th><th className="text-right px-4 py-2">USD reçus</th><th className="text-right px-4 py-2">CDF remis</th><th className="text-right px-4 py-2">Taux appliqué</th></tr></thead><tbody className="divide-y">{exchanges.map((e) => <tr key={e.id}><td className="px-4 py-2 text-xs text-slate-500">{formatDateTime(e.created_at)}</td><td className="px-4 py-2 text-right">${e.usd_amount.toLocaleString('fr-FR', { maximumFractionDigits: 2 })}</td><td className="px-4 py-2 text-right">{e.cdf_amount.toLocaleString('fr-FR')} CDF</td><td className="px-4 py-2 text-right">{e.applied_rate.toLocaleString('fr-FR')} CDF/USD</td></tr>)}</tbody></table></div>
+      <div className="card overflow-hidden">
+        <div className="border-b border-slate-200 px-4 py-3"><h3 className="font-display text-sm font-bold text-slate-900">Échanges de devises (séparés des ventes)</h3><p className="text-xs text-slate-500">Ces opérations ne sont pas ajoutées au chiffre d’affaires des marchandises.</p></div>
+        <div className="overflow-x-auto"><table className="w-full min-w-[500px] text-sm"><thead><tr><th className="px-4 py-2.5 text-left">Date</th><th className="px-4 py-2.5 text-right">USD reçus</th><th className="px-4 py-2.5 text-right">CDF remis</th><th className="px-4 py-2.5 text-right">Taux appliqué</th></tr></thead><tbody>{exchanges.map((e) => <tr key={e.id}><td className="px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(e.created_at)}</td><td className="px-4 py-2.5 text-right font-semibold tabular-nums">${e.usd_amount.toLocaleString('fr-FR', { maximumFractionDigits: 2 })}</td><td className="px-4 py-2.5 text-right tabular-nums">{e.cdf_amount.toLocaleString('fr-FR')} CDF</td><td className="px-4 py-2.5 text-right text-slate-500 tabular-nums">{e.applied_rate.toLocaleString('fr-FR')} CDF/USD</td></tr>)}</tbody></table></div>
         {exchanges.length === 0 && <p className="p-4 text-sm text-slate-400">Aucun échange enregistré.</p>}
       </div>
 
       {['owner', 'manager'].includes(user.role) && (
-        <div className="mt-6">
-          <h3 className="font-semibold text-slate-700 text-sm mb-2">Anciennes sessions encore ouvertes</h3>
+        <div className="space-y-2">
+          <h3 className="font-display text-sm font-bold text-slate-800">Anciennes sessions encore ouvertes</h3>
           {teamSessions.length === 0 ? (
-            <div className="card p-4 text-sm text-slate-400">Aucune. La caisse est commune : une seule session est ouverte à la fois.</div>
+            <div className="card p-4 text-sm text-slate-500">Aucune. La caisse est commune : une seule session est ouverte à la fois.</div>
           ) : (
             <div className="space-y-4">
               {teamSessions.map((s) => {
@@ -406,25 +408,25 @@ export default function CashPage() {
                 const b = sessionBalances(rows, currency);
                 return (
                   <div key={s.id} className="card p-4">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
-                        <div className="w-10 h-10 bg-success-100 rounded-full flex items-center justify-center">
-                          <Unlock className="w-5 h-5 text-success-600" />
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-success-500/30 bg-success-50 text-success-600">
+                          <Unlock className="h-5 w-5" />
                         </div>
                         <div>
-                          <p className="font-semibold text-slate-800">{s.user_name || 'Utilisateur'} · Cabine {s.register_number}</p>
-                          <p className="text-xs text-slate-400">Ouverte depuis {formatDateTime(s.opened_at)} · {rows.length} mouvement{rows.length > 1 ? 's' : ''}</p>
+                          <p className="font-semibold text-slate-900">{s.user_name || 'Utilisateur'} · Cabine {s.register_number}</p>
+                          <p className="text-xs text-slate-400 tabular-nums">Ouverte depuis {formatDateTime(s.opened_at)} · {rows.length} mouvement{rows.length > 1 ? 's' : ''}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="badge-success">Ouverte</span>
-                        <button onClick={() => setClosingTeamSession(s)} className="btn-danger text-xs"><Lock className="w-3.5 h-3.5" /> Clôturer</button>
+                        <button type="button" onClick={() => setClosingTeamSession(s)} className="btn-danger btn-sm"><Lock className="w-3.5 h-3.5" /> Clôturer</button>
                       </div>
                     </div>
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                      <MoneyCard title="Espèces physiques" subtitle="Tiroir-caisse" icon={Coins} usd={b.cashUsd} cdf={b.cashCdf} from="#0F766E" to="#2DD4BF" />
-                      <MoneyCard title="Airtel Money (e-float)" subtitle="Solde virtuel" icon={Smartphone} usd={b.airtelUsd} cdf={b.airtelCdf} from="#B91C1C" to="#F87171" />
-                      <MoneyCard title="Total disponible" subtitle="Espèces + Airtel Money" icon={Landmark} usd={b.totalUsd} cdf={b.totalCdf} from="#1D4ED8" to="#818CF8" grandTotalUsd={exchangeRate > 0 ? b.totalUsd + b.totalCdf / exchangeRate : null} grandTotalNote={exchangeRate > 0 ? <>USD + CDF converti ({formatCurrency(b.totalCdf / exchangeRate, 'USD', 2)}) · taux {exchangeRate.toLocaleString('fr-FR')} CDF/USD</> : undefined} />
+                      <MoneyCard title="Espèces physiques" subtitle="Tiroir-caisse" icon={Coins} usd={b.cashUsd} cdf={b.cashCdf} from="#0b2d31" to="#114147" />
+                      <MoneyCard title="Airtel Money (e-float)" subtitle="Solde virtuel" icon={Smartphone} usd={b.airtelUsd} cdf={b.airtelCdf} from="#3a181e" to="#522129" />
+                      <MoneyCard title="Total disponible" subtitle="Espèces + Airtel Money" icon={Landmark} usd={b.totalUsd} cdf={b.totalCdf} from="#112236" to="#18314d" grandTotalUsd={exchangeRate > 0 ? b.totalUsd + b.totalCdf / exchangeRate : null} grandTotalNote={exchangeRate > 0 ? <>USD + CDF converti ({formatCurrency(b.totalCdf / exchangeRate, 'USD', 2)}) · taux {exchangeRate.toLocaleString('fr-FR')} CDF/USD</> : undefined} />
                     </div>
                   </div>
                 );
@@ -434,28 +436,28 @@ export default function CashPage() {
         </div>
       )}
 
-      <div className="mt-6">
-        <h3 className="font-semibold text-slate-700 text-sm mb-2">Historique des sessions</h3>
+      <div className="space-y-2">
+        <h3 className="font-display text-sm font-bold text-slate-800">Historique des sessions</h3>
         <div className="card overflow-x-auto">
-          <table className="w-full text-sm min-w-[860px]">
-            <thead className="bg-slate-50 border-b border-slate-200">
+          <table className="w-full min-w-[860px] text-sm">
+            <thead>
               <tr>
-                <th className="text-left px-4 py-2 font-medium text-slate-600">Utilisateur</th>
-                <th className="text-left px-4 py-2 font-medium text-slate-600">Ouverture</th>
-                <th className="text-left px-4 py-2 font-medium text-slate-600">Clôture</th>
-                <th className="text-right px-4 py-2 font-medium text-slate-600">Fond espèces</th>
-                <th className="text-right px-4 py-2 font-medium text-slate-600">Théorique espèces</th>
-                <th className="text-right px-4 py-2 font-medium text-slate-600">Compté espèces</th>
-                <th className="text-right px-4 py-2 font-medium text-slate-600">Écart</th>
-                <th className="text-center px-4 py-2 font-medium text-slate-600">Statut</th>
+                <th className="px-4 py-2.5 text-left">Utilisateur</th>
+                <th className="px-4 py-2.5 text-left">Ouverture</th>
+                <th className="px-4 py-2.5 text-left">Clôture</th>
+                <th className="px-4 py-2.5 text-right">Fond espèces</th>
+                <th className="px-4 py-2.5 text-right">Théorique espèces</th>
+                <th className="px-4 py-2.5 text-right">Compté espèces</th>
+                <th className="px-4 py-2.5 text-right">Écart</th>
+                <th className="px-4 py-2.5 text-center">Statut</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {sessions.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-2 text-xs text-slate-700">{s.user_name || '—'} · C{s.register_number}</td>
-                  <td className="px-4 py-2 text-xs text-slate-500">{formatDateTime(s.opened_at)}</td>
-                  <td className="px-4 py-2 text-xs text-slate-500">{s.closed_at ? formatDateTime(s.closed_at) : '—'}</td>
+                <tr key={s.id}>
+                  <td className="px-4 py-2.5 text-xs font-medium text-slate-800">{s.user_name || '—'} · C{s.register_number}</td>
+                  <td className="px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(s.opened_at)}</td>
+                  <td className="px-4 py-2.5 text-xs text-slate-500 tabular-nums">{s.closed_at ? formatDateTime(s.closed_at) : '—'}</td>
                   {(() => {
                     const rows = historyMovements[s.id] ?? [];
                     const open = openingFunds(rows, currency);
@@ -467,19 +469,19 @@ export default function CashPage() {
                     const legacyClosed = s.status === 'closed' && !detail;
                     return (
                       <>
-                        <td className="px-4 py-2 text-right"><MoneyPair usd={open.cashUsd} cdf={open.cashCdf} rate={rateOf} /></td>
-                        <td className="px-4 py-2 text-right">{legacyClosed ? (s.expected_closing != null ? formatCurrency(s.expected_closing, currency, decimals) : '—') : <MoneyPair usd={expected.cashUsd} cdf={expected.cashCdf} rate={rateOf} />}</td>
-                        <td className="px-4 py-2 text-right">{counted ? <MoneyPair usd={counted.cashUsd} cdf={counted.cashCdf} rate={rateOf} /> : (legacyClosed && s.closing_amount != null ? formatCurrency(s.closing_amount, currency, decimals) : '—')}</td>
-                        <td className="px-4 py-2 text-right">
+                        <td className="px-4 py-2.5 text-right tabular-nums"><MoneyPair usd={open.cashUsd} cdf={open.cashCdf} rate={rateOf} /></td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">{legacyClosed ? (s.expected_closing != null ? formatCurrency(s.expected_closing, currency, decimals) : '—') : <MoneyPair usd={expected.cashUsd} cdf={expected.cashCdf} rate={rateOf} />}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">{counted ? <MoneyPair usd={counted.cashUsd} cdf={counted.cashCdf} rate={rateOf} /> : (legacyClosed && s.closing_amount != null ? formatCurrency(s.closing_amount, currency, decimals) : '—')}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">
                           {counted ? <MoneyPair usd={counted.cashUsd - expected.cashUsd} cdf={counted.cashCdf - expected.cashCdf} rate={rateOf} tone="diff" />
                             : legacyClosed && s.difference != null ? (
-                              <span className={Math.abs(s.difference) > 1 ? 'text-error-600 font-bold' : 'text-success-600'}>{s.difference >= 0 ? '+' : ''}{formatCurrency(s.difference, currency, decimals)}</span>
+                              <span className={Math.abs(s.difference) > 1 ? 'font-bold text-error-600' : 'text-success-600'}>{s.difference >= 0 ? '+' : ''}{formatCurrency(s.difference, currency, decimals)}</span>
                             ) : '—'}
                         </td>
                       </>
                     );
                   })()}
-                  <td className="px-4 py-2 text-center">
+                  <td className="px-4 py-2.5 text-center">
                     <span className={s.status === 'open' ? 'badge-success' : 'badge-slate'}>
                       {s.status === 'open' ? 'Ouverte' : 'Clôturée'}
                     </span>
@@ -544,7 +546,7 @@ function CurrencyExchangeModal({ cashSessionId, onClose, onSaved }: { cashSessio
       onSaved();
     } finally { setSaving(false); }
   };
-  return <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={onClose}><div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm" onClick={(e) => e.stopPropagation()}><div className="p-4 border-b flex items-center justify-between"><h2 className="font-semibold">Échange USD → CDF</h2><button onClick={onClose}><X className="w-5 h-5" /></button></div><div className="p-4 space-y-3"><p className="text-sm text-slate-500">Opération enregistrée séparément des ventes de marchandises.</p><div><label className="label">Montant reçu en USD</label><input type="number" min="0" step="0.01" value={usdAmount} onChange={(e) => setUsdAmount(e.target.value)} className="input" /></div><div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Taux d’échange</p><p className="font-semibold">{rate > 0 ? `${rate.toLocaleString('fr-FR')} CDF/USD` : 'Non configuré'}</p><p className="text-xs text-slate-500 mt-2">CDF à remettre</p><p className="text-xl font-bold">{cdfAmount.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} CDF</p></div><div className="flex gap-2"><button onClick={onClose} className="btn-secondary flex-1">Annuler</button><LoadingButton onClick={save} loading={saving} loadingText="Enregistrement…" disabled={rate <= 0 || Number(usdAmount) <= 0} className="btn-primary flex-1">Enregistrer l’échange</LoadingButton></div></div></div></div>;
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}><div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}><div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5"><h2 className="font-display text-base font-bold text-slate-900">Échange USD → CDF</h2><button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="w-5 h-5" /></button></div><div className="space-y-3 p-5"><p className="text-xs text-slate-500">Opération enregistrée séparément des ventes de marchandises.</p><div><label className="label">Montant reçu en USD</label><input type="number" min="0" step="0.01" value={usdAmount} onChange={(e) => setUsdAmount(e.target.value)} className="input tabular-nums" /></div><div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"><p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Taux d’échange</p><p className="font-semibold text-slate-900 tabular-nums">{rate > 0 ? `${rate.toLocaleString('fr-FR')} CDF/USD` : 'Non configuré'}</p><p className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">CDF à remettre</p><p className="font-display text-xl font-bold text-primary-700 tabular-nums">{cdfAmount.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} CDF</p></div><div className="flex gap-2"><button type="button" onClick={onClose} className="btn-secondary flex-1">Annuler</button><LoadingButton onClick={save} loading={saving} loadingText="Enregistrement…" disabled={rate <= 0 || Number(usdAmount) <= 0} className="btn-primary flex-1">Enregistrer</LoadingButton></div></div></div></div>;
 }
 
 function OpenCashModal({ onConfirm, onClose, currency, decimals, userId, storeId, role }: { onConfirm: (funds: { usd: number; cdf: number; virtualUsd: number; virtualCdf: number }, registerNumber: number) => void | Promise<void>; onClose: () => void; currency: string; decimals: number; userId: string; storeId: string; role: string }) {
@@ -553,19 +555,19 @@ function OpenCashModal({ onConfirm, onClose, currency, decimals, userId, storeId
   const [virtualUsd, setVirtualUsd] = useState('0');
   const [virtualCdf, setVirtualCdf] = useState('0');
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm animate-scale-in" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-800">Ouvrir la caisse</h2>
-          <button onClick={onClose}><X className="w-5 h-5 text-slate-400" /></button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <h2 className="font-display text-base font-bold text-slate-900">Ouvrir la caisse</h2>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="w-5 h-5" /></button>
         </div>
-        <div className="p-4 space-y-3">
-          <p className="text-sm text-slate-500">Déclare les fonds de départ : espèces et stock initial Airtel Money (e-float). La caisse est commune : une fois ouverte, tout le monde l’utilise.</p>
+        <div className="space-y-3 p-5">
+          <p className="text-xs text-slate-500">Déclare les fonds de départ : espèces et stock initial Airtel Money (e-float). La caisse est commune : une fois ouverte, tout le monde l’utilise.</p>
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="label">Fonds physiques USD</label><input type="number" min="0" step="0.01" value={usd} onChange={(e) => setUsd(e.target.value)} className="input" /></div>
-            <div><label className="label">Fonds physiques CDF</label><input type="number" min="0" step="1" value={cdf} onChange={(e) => setCdf(e.target.value)} className="input" /></div>
-            <div><label className="label">Stock initial / solde Airtel Money USD</label><input type="number" min="0" step="0.01" value={virtualUsd} onChange={(e) => setVirtualUsd(e.target.value)} className="input" /></div>
-            <div><label className="label">Stock initial / solde Airtel Money CDF</label><input type="number" min="0" step="1" value={virtualCdf} onChange={(e) => setVirtualCdf(e.target.value)} className="input" /></div>
+            <div><label className="label">Fonds physiques USD</label><input type="number" min="0" step="0.01" value={usd} onChange={(e) => setUsd(e.target.value)} className="input tabular-nums" /></div>
+            <div><label className="label">Fonds physiques CDF</label><input type="number" min="0" step="1" value={cdf} onChange={(e) => setCdf(e.target.value)} className="input tabular-nums" /></div>
+            <div><label className="label">Airtel Money USD</label><input type="number" min="0" step="0.01" value={virtualUsd} onChange={(e) => setVirtualUsd(e.target.value)} className="input tabular-nums" /></div>
+            <div><label className="label">Airtel Money CDF</label><input type="number" min="0" step="1" value={virtualCdf} onChange={(e) => setVirtualCdf(e.target.value)} className="input tabular-nums" /></div>
           </div>
           <LoadingButton onClick={() => onConfirm({ usd: Math.max(0, Number(usd) || 0), cdf: Math.max(0, Number(cdf) || 0), virtualUsd: Math.max(0, Number(virtualUsd) || 0), virtualCdf: Math.max(0, Number(virtualCdf) || 0) }, 1)} loadingText="Ouverture…" className="btn-primary w-full">
             Ouvrir la session
@@ -584,19 +586,19 @@ function RestockModal({ onConfirm, onClose }: { onConfirm: (funds: { usd: number
   const [motif, setMotif] = useState('');
   const n = (v: string) => Math.max(0, Number(v) || 0);
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm animate-scale-in" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-800">Réapprovisionner la caisse</h2>
-          <button onClick={onClose} aria-label="Fermer"><X className="w-5 h-5 text-slate-400" /></button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <h2 className="font-display text-base font-bold text-slate-900">Réapprovisionner la caisse</h2>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="w-5 h-5" /></button>
         </div>
-        <div className="p-4 space-y-3">
-          <p className="text-sm text-slate-500">Ajoute des fonds dans la caisse commune. Chaque montant est ajouté au solde de sa devise.</p>
+        <div className="space-y-3 p-5">
+          <p className="text-xs text-slate-500">Ajoute des fonds dans la caisse commune. Chaque montant est ajouté au solde de sa devise.</p>
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="label">Espèces USD à ajouter</label><input type="number" min="0" step="0.01" value={usd} onChange={(e) => setUsd(e.target.value)} className="input" autoFocus /></div>
-            <div><label className="label">Espèces CDF à ajouter</label><input type="number" min="0" step="1" value={cdf} onChange={(e) => setCdf(e.target.value)} className="input" /></div>
-            <div><label className="label">Airtel Money USD à ajouter</label><input type="number" min="0" step="0.01" value={virtualUsd} onChange={(e) => setVirtualUsd(e.target.value)} className="input" /></div>
-            <div><label className="label">Airtel Money CDF à ajouter</label><input type="number" min="0" step="1" value={virtualCdf} onChange={(e) => setVirtualCdf(e.target.value)} className="input" /></div>
+            <div><label className="label">Espèces USD à ajouter</label><input type="number" min="0" step="0.01" value={usd} onChange={(e) => setUsd(e.target.value)} className="input tabular-nums" autoFocus /></div>
+            <div><label className="label">Espèces CDF à ajouter</label><input type="number" min="0" step="1" value={cdf} onChange={(e) => setCdf(e.target.value)} className="input tabular-nums" /></div>
+            <div><label className="label">Airtel Money USD</label><input type="number" min="0" step="0.01" value={virtualUsd} onChange={(e) => setVirtualUsd(e.target.value)} className="input tabular-nums" /></div>
+            <div><label className="label">Airtel Money CDF</label><input type="number" min="0" step="1" value={virtualCdf} onChange={(e) => setVirtualCdf(e.target.value)} className="input tabular-nums" /></div>
           </div>
           <div><label className="label">Motif (facultatif)</label><input value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Apport du propriétaire, achat d’e-float…" className="input" /></div>
           <LoadingButton onClick={() => onConfirm({ usd: n(usd), cdf: n(cdf), virtualUsd: n(virtualUsd), virtualCdf: n(virtualCdf) }, motif.trim())} disabled={n(usd) + n(cdf) + n(virtualUsd) + n(virtualCdf) <= 0} loadingText="Enregistrement…" className="btn-primary w-full">
@@ -615,21 +617,21 @@ function MovementModal({ onConfirm, onClose, currency, decimals }: { onConfirm: 
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm animate-scale-in" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-800">Mouvement de caisse</h2>
-          <button onClick={onClose}><X className="w-5 h-5 text-slate-400" /></button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <h2 className="font-display text-base font-bold text-slate-900">Mouvement de caisse</h2>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="w-5 h-5" /></button>
         </div>
-        <div className="p-4 space-y-3">
-          <div className="flex gap-2">
-            <button onClick={() => setType('deposit')} className={`flex-1 p-2 rounded-lg border-2 ${type === 'deposit' ? 'border-success-500 bg-success-50' : 'border-slate-200'}`}>
-              <ArrowDownCircle className="w-4 h-4 mx-auto mb-1 text-success-600" />
-              <span className="text-xs">Dépôt</span>
+        <div className="space-y-3 p-5">
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setType('deposit')} className={`rounded-xl border p-2.5 text-center transition-all ${type === 'deposit' ? 'border-success-500 bg-success-50 text-success-700' : 'border-slate-200 text-slate-600'}`}>
+              <ArrowDownCircle className="mx-auto mb-1 h-4 w-4 text-success-600" />
+              <span className="text-xs font-semibold">Dépôt</span>
             </button>
-            <button onClick={() => setType('withdrawal')} className={`flex-1 p-2 rounded-lg border-2 ${type === 'withdrawal' ? 'border-error-500 bg-error-50' : 'border-slate-200'}`}>
-              <ArrowUpCircle className="w-4 h-4 mx-auto mb-1 text-error-600" />
-              <span className="text-xs">Retrait</span>
+            <button type="button" onClick={() => setType('withdrawal')} className={`rounded-xl border p-2.5 text-center transition-all ${type === 'withdrawal' ? 'border-error-500 bg-error-50 text-error-700' : 'border-slate-200 text-slate-600'}`}>
+              <ArrowUpCircle className="mx-auto mb-1 h-4 w-4 text-error-600" />
+              <span className="text-xs font-semibold">Retrait</span>
             </button>
           </div>
           <div>
@@ -637,7 +639,6 @@ function MovementModal({ onConfirm, onClose, currency, decimals }: { onConfirm: 
             <select value={method} onChange={(e) => setMethod(e.target.value)} className="input">
               <option value="cash">Espèces</option>
               <option value="airtel_money">Airtel Money</option>
-
             </select>
           </div>
           <div>
@@ -646,7 +647,7 @@ function MovementModal({ onConfirm, onClose, currency, decimals }: { onConfirm: 
           </div>
           <div>
             <label className="label">Montant</label>
-            <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} className="input" />
+            <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} className="input tabular-nums" />
           </div>
           <div>
             <label className="label">Motif</label>
@@ -685,33 +686,33 @@ function CloseCashModal({ expected, exchangeRate, title, onConfirm, onClose, cur
   const bad = !sameMoney(diffUsd, 0) || !sameMoney(diffCdf, 0);
   void decimals;
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm animate-scale-in max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between"><h2 className="text-lg font-semibold text-slate-800">{title}</h2><button onClick={onClose} aria-label="Fermer"><X className="w-5 h-5 text-slate-400" /></button></div>
-        <div className="p-4 space-y-3">
-          <div className="bg-primary-50 rounded-lg p-3 text-center">
-            <p className="text-sm text-primary-600">Solde théorique des espèces</p>
-            <p className="text-lg font-bold text-primary-700">{formatCurrency(expected.cashUsd, 'USD', 2)}</p>
-            <p className="text-lg font-bold text-primary-700">{formatCurrency(expected.cashCdf, 'CDF', 0)}</p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="max-h-[92vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5"><h2 className="font-display text-base font-bold text-slate-900">{title}</h2><button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="w-5 h-5" /></button></div>
+        <div className="space-y-3 p-5">
+          <div className="rounded-xl border border-primary-200/80 bg-primary-50/70 p-3.5 text-center tabular-nums">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-primary-700">Solde théorique des espèces</p>
+            <p className="mt-1 font-display text-lg font-bold text-primary-800">{formatCurrency(expected.cashUsd, 'USD', 2)}</p>
+            <p className="font-display text-lg font-bold text-primary-800">{formatCurrency(expected.cashCdf, 'CDF', 0)}</p>
             {exchangeRate > 0
-              ? <p className="text-xs text-primary-600">CDF converti ≈ {formatCurrency(expected.cashCdf / exchangeRate, 'USD', 2)} · Total ≈ <strong>{formatCurrency(equivalent(expected.cashUsd, expected.cashCdf), 'USD', 2)}</strong> (taux {exchangeRate.toLocaleString('fr-FR')} CDF/USD)</p>
-              : <p className="text-xs text-amber-700">Taux USD/CDF introuvable : configure-le dans Paramètres → Finance pour voir les équivalents.</p>}
-            <p className="mt-1 text-xs text-slate-500">Chaque devise est comptée séparément. Le solde Airtel Money est contrôlé à part (facultatif).</p>
+              ? <p className="mt-1 text-xs text-primary-700">CDF converti ≈ {formatCurrency(expected.cashCdf / exchangeRate, 'USD', 2)} · Total ≈ <strong>{formatCurrency(equivalent(expected.cashUsd, expected.cashCdf), 'USD', 2)}</strong></p>
+              : <p className="mt-1 text-xs text-amber-700">Taux USD/CDF introuvable : configure-le dans Paramètres → Finance.</p>}
+            <p className="mt-1 text-[11px] text-slate-500">Chaque devise est comptée séparément. Le solde Airtel Money est contrôlé à part (facultatif).</p>
           </div>
-          <div><label className="label">Espèces comptées en USD</label><input type="number" min="0" step="0.01" value={countedUsd} onChange={(e) => setCountedUsd(e.target.value)} className="input" autoFocus /></div>
-          <div><label className="label">Espèces comptées en CDF</label><input type="number" min="0" step="1" value={countedCdf} onChange={(e) => setCountedCdf(e.target.value)} className="input" /></div>
+          <div><label className="label">Espèces comptées en USD</label><input type="number" min="0" step="0.01" value={countedUsd} onChange={(e) => setCountedUsd(e.target.value)} className="input tabular-nums" autoFocus /></div>
+          <div><label className="label">Espèces comptées en CDF</label><input type="number" min="0" step="1" value={countedCdf} onChange={(e) => setCountedCdf(e.target.value)} className="input tabular-nums" /></div>
           {hasCount && (
-            <div className={`rounded-lg p-3 text-center ${bad ? 'bg-error-50' : 'bg-success-50'}`}>
-              <p className={`text-sm ${bad ? 'text-error-600' : 'text-success-600'}`}>{bad && <AlertTriangle className="w-4 h-4 inline mr-1" />}Écart : {diffUsd >= 0 ? '+' : ''}{formatCurrency(diffUsd, 'USD', 2)} · {diffCdf >= 0 ? '+' : ''}{formatCurrency(diffCdf, 'CDF', 0)}</p>
-              {exchangeRate > 0 && <p className="text-xs text-slate-600 mt-1">Compté : CDF ≈ {formatCurrency(num(countedCdf) / exchangeRate, 'USD', 2)} · Total ≈ {formatCurrency(equivalent(num(countedUsd), num(countedCdf)), 'USD', 2)} · Écart total ≈ {formatCurrency(equivalent(diffUsd, diffCdf), 'USD', 2)}</p>}
+            <div className={`rounded-xl border p-3 text-center tabular-nums ${bad ? 'border-red-200 bg-error-50' : 'border-emerald-200 bg-success-50'}`}>
+              <p className={`text-sm font-semibold ${bad ? 'text-error-600' : 'text-success-600'}`}>{bad && <AlertTriangle className="mr-1 inline h-4 w-4" />}Écart : {diffUsd >= 0 ? '+' : ''}{formatCurrency(diffUsd, 'USD', 2)} · {diffCdf >= 0 ? '+' : ''}{formatCurrency(diffCdf, 'CDF', 0)}</p>
+              {exchangeRate > 0 && <p className="mt-1 text-xs text-slate-600">Total compté ≈ {formatCurrency(equivalent(num(countedUsd), num(countedCdf)), 'USD', 2)} · Écart ≈ {formatCurrency(equivalent(diffUsd, diffCdf), 'USD', 2)}</p>}
             </div>
           )}
-          <div className="rounded-lg border border-slate-200 p-3 space-y-2">
-            <p className="text-xs font-medium text-slate-600">Airtel Money (e-float) — facultatif</p>
-            <p className="text-xs text-slate-500">Théorique : {formatCurrency(expected.airtelUsd, 'USD', 2)} + {formatCurrency(expected.airtelCdf, 'CDF', 0)}</p>
+          <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+            <p className="text-xs font-semibold text-slate-700">Airtel Money (e-float) — facultatif</p>
+            <p className="text-xs text-slate-500 tabular-nums">Théorique : {formatCurrency(expected.airtelUsd, 'USD', 2)} + {formatCurrency(expected.airtelCdf, 'CDF', 0)}</p>
             <div className="grid grid-cols-2 gap-2">
-              <div><label className="label">Solde USD</label><input type="number" min="0" step="0.01" value={airtelUsd} onChange={(e) => setAirtelUsd(e.target.value)} className="input" /></div>
-              <div><label className="label">Solde CDF</label><input type="number" min="0" step="1" value={airtelCdf} onChange={(e) => setAirtelCdf(e.target.value)} className="input" /></div>
+              <div><label className="label">Solde USD</label><input type="number" min="0" step="0.01" value={airtelUsd} onChange={(e) => setAirtelUsd(e.target.value)} className="input tabular-nums" /></div>
+              <div><label className="label">Solde CDF</label><input type="number" min="0" step="1" value={airtelCdf} onChange={(e) => setAirtelCdf(e.target.value)} className="input tabular-nums" /></div>
             </div>
           </div>
           <div><label className="label">Notes (facultatif)</label><input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Commentaire sur l’écart…" className="input" /></div>

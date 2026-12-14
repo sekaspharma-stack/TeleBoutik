@@ -24,22 +24,23 @@ export default function HelpInfo() {
   const [open, setOpen] = useState(false);
   const help = HELP[pathname] ?? { title: 'Aide du module', usage: 'Utilise les formulaires pour enregistrer les opérations puis vérifie leur présence dans l’historique.', dependencies: 'Les informations affichées dépendent des données déjà enregistrées dans les modules liés.', tips: 'En cas de réseau instable, continue avec prudence et vérifie la synchronisation au retour de la connexion.' };
   return (
-    <section className="card mb-5 overflow-hidden">
+    <section className="mb-4 overflow-hidden rounded-xl border border-slate-200 bg-white/80 dark:border-[var(--line)] dark:bg-[var(--surface)]">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100"
+        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-semibold text-slate-600 hover:bg-slate-50 active:bg-slate-100"
       >
-        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary-50 text-primary-700"><CircleHelp className="h-4 w-4" /></span>
-        <span className="flex-1">Aide : {help.title}</span>
-        <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+        <CircleHelp className="h-3.5 w-3.5 shrink-0 text-primary-600" />
+        <span className="flex-1 truncate">Guide rapide · <span className="text-slate-800">{help.title}</span></span>
+        <span className="text-[11px] font-medium text-slate-400">{open ? 'Masquer' : 'Afficher'}</span>
+        <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="grid gap-5 border-t border-slate-100 bg-slate-50/60 px-4 py-4 text-sm text-slate-600 animate-fade-in md:grid-cols-3">
-          <div><p className="mb-1 font-semibold text-slate-800">Comment utiliser</p><p className="leading-relaxed">{help.usage}</p></div>
-          <div><p className="mb-1 font-semibold text-slate-800">Dépendances</p><p className="leading-relaxed">{help.dependencies}</p></div>
-          <div><p className="mb-1 font-semibold text-slate-800">Astuce</p><p className="leading-relaxed">{help.tips}</p></div>
+        <div className="grid gap-4 border-t border-slate-200 bg-slate-50/70 px-4 py-3.5 text-xs text-slate-600 animate-fade-in md:grid-cols-3">
+          <div><p className="mb-1 font-bold uppercase tracking-wider text-[10px] text-slate-500">Utilisation</p><p className="leading-relaxed">{help.usage}</p></div>
+          <div><p className="mb-1 font-bold uppercase tracking-wider text-[10px] text-slate-500">Dépendances</p><p className="leading-relaxed">{help.dependencies}</p></div>
+          <div><p className="mb-1 font-bold uppercase tracking-wider text-[10px] text-slate-500">Bonnes pratiques</p><p className="leading-relaxed">{help.tips}</p></div>
         </div>
       )}
     </section>

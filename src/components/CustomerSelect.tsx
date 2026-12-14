@@ -75,15 +75,25 @@ export default function CustomerSelect({ value, onSelect, phoneHint = '', label 
     <div ref={box} className="relative md:col-span-2">
       <span className="label">{label}</span>
       {value?.id ? (
-        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-success-500/40 bg-success-50 px-3 py-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <UserCheck className="h-4 w-4 shrink-0 text-success-600" />
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <UserCheck className="h-4 w-4 shrink-0 text-emerald-700" />
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-slate-800">{value.name}</p>
-              <p className="flex items-center gap-1 text-xs text-slate-500"><Phone className="h-3 w-3" />{value.phone || 'Sans numéro'}</p>
+              <p className="truncate text-sm font-semibold text-slate-900">{value.name}</p>
+              <p className="flex items-center gap-1 font-mono text-xs text-slate-500">
+                <Phone className="h-3 w-3" />
+                {value.phone || 'Sans numéro'}
+              </p>
             </div>
           </div>
-          <button type="button" onClick={() => onSelect(null)} className="grid h-8 w-8 place-items-center" aria-label="Retirer le client sélectionné"><X className="h-4 w-4 text-slate-500" /></button>
+          <button
+            type="button"
+            onClick={() => onSelect(null)}
+            className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-white/70 hover:text-slate-600"
+            aria-label="Retirer le client sélectionné"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       ) : (
         <>
@@ -102,18 +112,27 @@ export default function CustomerSelect({ value, onSelect, phoneHint = '', label 
             />
           </div>
           {open && (
-            <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl" role="listbox">
+            <div className="absolute z-30 mt-1.5 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl divide-y divide-slate-100" role="listbox">
               {results.map((c) => (
-                <button type="button" role="option" aria-selected="false" key={c.id} onClick={() => pick(c)} className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm hover:bg-primary-50">
-                  <span className="min-w-0 truncate font-medium text-slate-800">{c.name}</span>
-                  <span className="shrink-0 text-xs text-slate-500">{c.phone || '—'}</span>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected="false"
+                  key={c.id}
+                  onClick={() => pick(c)}
+                  className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm hover:bg-primary-50"
+                >
+                  <span className="min-w-0 truncate font-medium text-slate-900">{c.name}</span>
+                  <span className="shrink-0 font-mono text-xs text-slate-500">{c.phone || '—'}</span>
                 </button>
               ))}
-              {results.length === 0 && <p className="px-3 py-3 text-sm text-slate-500">{term ? 'Aucun client trouvé.' : 'Aucun client enregistré pour le moment.'}</p>}
+              {results.length === 0 && (
+                <p className="px-3.5 py-3 text-xs text-slate-500">{term ? 'Aucun client trouvé.' : 'Aucun client enregistré pour le moment.'}</p>
+              )}
               {canCreate && (
-                <div className="border-t border-slate-100 p-2">
-                  <LoadingButton className="btn-secondary w-full !min-h-9 !py-1.5 text-xs" onClick={createFromInput} loadingText="Enregistrement…">
-                    <UserPlus className="h-4 w-4" /> Enregistrer {term.trim() ? `« ${term.trim()} »` : 'ce numéro'} comme nouveau client
+                <div className="p-2">
+                  <LoadingButton className="btn-secondary btn-sm w-full" onClick={createFromInput} loadingText="Enregistrement…">
+                    <UserPlus className="h-3.5 w-3.5" /> Enregistrer {term.trim() ? `« ${term.trim()} »` : 'ce numéro'} comme nouveau client
                   </LoadingButton>
                 </div>
               )}

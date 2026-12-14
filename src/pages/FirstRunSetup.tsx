@@ -50,17 +50,17 @@ export default function FirstRunSetup({ onComplete }: Props) {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4" style={{ background: 'radial-gradient(900px 480px at 50% -5%, #14565a 0%, #0a1f23 62%)' }}>
-      <form onSubmit={handleSubmit} className="w-full max-w-lg bg-white rounded-2xl shadow-xl p-6 space-y-4">
-        <div className="text-center mb-2">
-          <div className="w-14 h-14 bg-primary-50 rounded-2xl flex items-center justify-center mx-auto mb-3">
-            <Store className="w-7 h-7 text-primary-700" />
+    <div className="flex min-h-screen items-center justify-center p-4 sm:p-6 bg-ink-950" style={{ backgroundImage: 'radial-gradient(1000px 540px at 50% 0%, rgb(15 125 130 / 0.22) 0%, transparent 62%)' }}>
+      <form onSubmit={handleSubmit} className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xl space-y-5 dark:bg-[#121a20] dark:border-[#212e37]">
+        <div className="text-center">
+          <div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-xl bg-primary-50 border border-primary-200 text-primary-700">
+            <Store className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-800">Configurer TeleBoutik</h1>
-          <p className="text-sm text-slate-500 mt-1">Aucune boutique n’a été trouvée. Créez votre boutique et son premier compte administrateur.</p>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Configurer TeleBoutik</h1>
+          <p className="text-sm text-slate-500 mt-1">Créez votre boutique et son premier compte administrateur.</p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <label className="block sm:col-span-2"><span className="label">Nom de la boutique *</span><input required value={storeName} onChange={(e) => setStoreName(e.target.value)} className="input" placeholder="TeleBoutik" /></label>
           <label className="block"><span className="label">Adresse</span><input value={address} onChange={(e) => setAddress(e.target.value)} className="input" placeholder="Lubumbashi" /></label>
           <label className="block"><span className="label">Téléphone</span><input value={phone} onChange={(e) => setPhone(e.target.value)} className="input" placeholder="+243…" /></label>
@@ -69,12 +69,12 @@ export default function FirstRunSetup({ onComplete }: Props) {
           <label className="block"><span className="label">Confirmer le PIN *</span><input required type="password" inputMode="numeric" maxLength={4} value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))} className="input font-mono" autoComplete="new-password" /></label>
         </div>
 
-        {error && <p role="alert" className="text-sm text-error-600 bg-error-50 rounded-lg p-3">{error}</p>}
-        <div className="flex items-start gap-2 text-xs text-amber-800 bg-amber-50 rounded-lg p-3">
+        {error && <p role="alert" className="text-sm text-red-700 border border-red-200 bg-red-50 rounded-lg p-3">{error}</p>}
+        <div className="flex items-start gap-2.5 text-xs text-amber-800 border border-amber-200 bg-amber-50 rounded-xl p-3">
           <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
           <p>{isFirebaseConfigured ? 'Firestore semble configuré. Le mode test autorise des accès trop larges : ne stockez pas encore de vraies données tant que les règles Firestore et l’authentification ne sont pas sécurisées.' : 'La configuration Firebase n’est pas détectée dans cette compilation : cette installation fonctionne localement. Pour Cloudflare Pages, vérifiez les variables VITE_FIREBASE_* dans Settings → Variables and Secrets pour Production, puis relancez un build. Les variables VITE_* sont intégrées au moment de la compilation.'}</p>
         </div>
-        <button disabled={saving} type="submit" className="btn-primary w-full justify-center disabled:opacity-60">{saving ? 'Création…' : 'Créer la boutique'}</button>
+        <button disabled={saving} type="submit" className="btn-primary w-full justify-center py-2.5 disabled:opacity-60">{saving ? 'Création…' : 'Créer la boutique'}</button>
       </form>
     </div>
   );

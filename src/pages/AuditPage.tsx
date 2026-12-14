@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, Fragment } from 'react';
-import { ScrollText, Filter, Search, ChevronRight, ChevronDown, Download, ShieldCheck } from 'lucide-react';
+import { ScrollText, Search, ChevronRight, ChevronDown, Download, ShieldCheck } from 'lucide-react';
 import { exportAuditCsv } from '../lib/secureBackup';
 import { verifyAuditChain, type AuditChainReport } from '../db/audit';
 import { query } from '../db/localDb';
 import { useAuth } from '../context/AuthContext';
-import { formatDateTime, roleLabel } from '../lib/utils';
+import { formatDateTime } from '../lib/utils';
 import type { AuditLog } from '../types';
 
 export default function AuditPage() {
@@ -49,111 +49,146 @@ export default function AuditPage() {
     { value: 'auth', label: 'Connexions' },
   ];
 
+  const hasChainIssue = chain && (chain.altered.length > 0 || chain.brokenLinks.length > 0);
+
   return (
-    <div>
-      <div className="mb-4">
-        <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
-          <ScrollText className="w-6 h-6 text-primary-600" />
-          Piste d'Audit
-        </h1>
-        <p className="text-sm text-slate-500">Journal d’audit avec chaînage des empreintes ({logs.length} entrées chargées)</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button className="btn-secondary" onClick={() => void exportAuditCsv()}><Download className="w-4 h-4" /> Exporter tout le journal (CSV)</button>
+    <div className="space-y-4">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title flex items-center gap-2.5">
+            <ScrollText className="h-6 w-6 text-primary-600" />
+            Piste d’Audit
+          </h1>
+          <p className="page-subtitle">Journal d’audit avec chaînage des empreintes ({logs.length} entrées chargées)</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-secondary btn-sm" onClick={() => void exportAuditCsv()}>
+            <Download className="h-4 w-4" /> Exporter CSV
+          </button>
           <button
-            className="btn-secondary"
+            type="button"
+            className="btn-secondary btn-sm"
             disabled={verifying}
-            onClick={async () => { setVerifying(true); try { setChain(await verifyAuditChain()); } finally { setVerifying(false); } }}
+            onClick={async () => {
+              setVerifying(true);
+              try {
+                setChain(await verifyAuditChain());
+              } finally {
+                setVerifying(false);
+              }
+            }}
           >
-            <ShieldCheck className="w-4 h-4" /> {verifying ? 'Vérification…' : 'Vérifier l’intégrité'}
+            <ShieldCheck className="h-4 w-4" /> {verifying ? 'Vérification…' : 'Vérifier l’intégrité'}
           </button>
         </div>
-        {chain && (
-          <p role="status" className={`mt-3 rounded-lg p-3 text-sm ${chain.altered.length || chain.brokenLinks.length ? 'bg-error-50 text-error-600' : 'bg-green-50 text-green-800'}`}>
-            {chain.altered.length || chain.brokenLinks.length
+      </div>
+
+      {chain && (
+        <div
+          role="status"
+          className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm ${
+            hasChainIssue ? 'border-red-200 bg-red-50 text-red-700' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          }`}
+        >
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+          <p>
+            {hasChainIssue
               ? `Anomalie : ${chain.altered.length} entrée(s) modifiée(s) et ${chain.brokenLinks.length} lien(s) rompu(s) sur ${chain.total} entrées.`
               : `Chaîne intacte : ${chain.verified} entrée(s) vérifiée(s) sur ${chain.total}.`}
             {chain.legacy > 0 && ` ${chain.legacy} ancienne(s) entrée(s) (avant la correction) ne peuvent pas être vérifiées.`}
           </p>
-        )}
-      </div>
+        </div>
+      )}
 
-      <div className="mb-4 flex gap-2 flex-wrap">
+      <div className="flex flex-wrap gap-2">
         <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher..."
+            placeholder="Rechercher par action ou entité..."
             className="input pl-9"
           />
         </div>
-        <select value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)} className="input max-w-[180px]">
-          {entityOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        <select value={entityFilter} onChange={(e) => setEntityFilter(e.target.value)} className="input max-w-[200px]">
+          {entityOptions.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
         </select>
       </div>
 
-      <div className="card overflow-x-auto">
-        <table className="w-full text-sm min-w-[700px]">
-          <thead className="bg-slate-50 border-b border-slate-200">
-            <tr>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Date/Heure</th>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Utilisateur</th>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Entité</th>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Action</th>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Hash</th>
-              <th className="text-center px-4 py-2.5 font-medium text-slate-600"></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {logs.map((log) => (
-              <Fragment key={log.id}>
-                <tr
-                  className="hover:bg-slate-50 cursor-pointer"
-                  onClick={() => setExpanded(expanded === log.id ? null : log.id)}
-                >
-                  <td className="px-4 py-2 text-xs text-slate-500">{formatDateTime(log.created_at)}</td>
-                  <td className="px-4 py-2 text-slate-700">{log.user_role}</td>
-                  <td className="px-4 py-2">
-                    <span className="badge-primary">{log.entity}</span>
-                  </td>
-                  <td className="px-4 py-2 text-slate-700 font-medium">{log.action}</td>
-                  <td className="px-4 py-2 font-mono text-[10px] text-slate-400">{log.hash?.substring(0, 16)}...</td>
-                  <td className="px-4 py-2 text-center">
-                    {expanded === log.id ? <ChevronDown className="w-4 h-4 text-slate-400" /> : <ChevronRight className="w-4 h-4 text-slate-400" />}
-                  </td>
-                </tr>
-                {expanded === log.id && (
-                  <tr className="bg-slate-50">
-                    <td colSpan={6} className="px-4 py-3">
-                      <div className="grid grid-cols-2 gap-4 text-xs">
-                        {log.before_data && (
-                          <div>
-                            <p className="font-semibold text-slate-600 mb-1">Avant</p>
-                            <pre className="bg-white rounded p-2 overflow-x-auto text-slate-600 border border-slate-200">{log.before_data}</pre>
-                          </div>
-                        )}
-                        {log.after_data && (
-                          <div>
-                            <p className="font-semibold text-slate-600 mb-1">Après</p>
-                            <pre className="bg-white rounded p-2 overflow-x-auto text-slate-600 border border-slate-200">{log.after_data}</pre>
-                          </div>
-                        )}
-                        <div className="col-span-2">
-                          <p className="font-semibold text-slate-600 mb-1">Intégrité chaîne</p>
-                          <p className="text-slate-500">Hash précédent: <span className="font-mono">{log.prev_hash || '(origine)'}</span></p>
-                          <p className="text-slate-500">Hash actuel: <span className="font-mono">{log.hash}</span></p>
-                        </div>
-                      </div>
+      <div className="card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[700px] text-sm">
+            <thead>
+              <tr>
+                <th className="px-4 py-2.5 text-left">Date/Heure</th>
+                <th className="px-4 py-2.5 text-left">Utilisateur</th>
+                <th className="px-4 py-2.5 text-left">Entité</th>
+                <th className="px-4 py-2.5 text-left">Action</th>
+                <th className="px-4 py-2.5 text-left">Hash</th>
+                <th className="w-10 px-4 py-2.5 text-center" />
+              </tr>
+            </thead>
+            <tbody>
+              {logs.map((log) => (
+                <Fragment key={log.id}>
+                  <tr
+                    className="cursor-pointer"
+                    onClick={() => setExpanded(expanded === log.id ? null : log.id)}
+                  >
+                    <td className="px-4 py-2.5 text-xs tabular-nums text-slate-500">{formatDateTime(log.created_at)}</td>
+                    <td className="px-4 py-2.5">
+                      <span className="badge-slate">{log.user_role}</span>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <span className="badge-primary">{log.entity}</span>
+                    </td>
+                    <td className="px-4 py-2.5 font-medium text-slate-800">{log.action}</td>
+                    <td className="px-4 py-2.5 font-mono text-[11px] text-slate-400">{log.hash?.substring(0, 16)}…</td>
+                    <td className="px-4 py-2.5 text-center">
+                      {expanded === log.id ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
                     </td>
                   </tr>
-                )}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
+                  {expanded === log.id && (
+                    <tr className="bg-slate-50/70">
+                      <td colSpan={6} className="px-4 py-3.5">
+                        <div className="grid grid-cols-1 gap-4 text-xs sm:grid-cols-2">
+                          {log.before_data && (
+                            <div>
+                              <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Avant</p>
+                              <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-700">{log.before_data}</pre>
+                            </div>
+                          )}
+                          {log.after_data && (
+                            <div>
+                              <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Après</p>
+                              <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-700">{log.after_data}</pre>
+                            </div>
+                          )}
+                          <div className="sm:col-span-2 space-y-0.5 rounded-lg border border-slate-200 bg-white p-2.5">
+                            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Intégrité chaîne</p>
+                            <p className="text-slate-500">
+                              Hash précédent : <span className="font-mono text-slate-700 break-all">{log.prev_hash || '(origine)'}</span>
+                            </p>
+                            <p className="text-slate-500">
+                              Hash actuel : <span className="font-mono text-slate-700 break-all">{log.hash}</span>
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
         {logs.length === 0 && (
-          <div className="p-8 text-center text-slate-400 text-sm">Aucune entrée d'audit</div>
+          <div className="p-8 text-center text-sm text-slate-400">Aucune entrée d’audit</div>
         )}
       </div>
     </div>

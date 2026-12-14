@@ -124,134 +124,127 @@ export default function StockPage() {
   const shownQty = Object.values(shownTotals).reduce((n, t) => n + t.qty, 0);
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
+    <div className="space-y-4">
+      <div className="page-header">
         <div>
-          <h1 className="text-2xl font-bold text-slate-800">Stock & Inventaire</h1>
-          <p className="text-sm text-slate-500">
-            {items.length} références · Valeur stock: {showMargin ? stockValueLabel : '—'}
+          <h1 className="page-title">Stock & Inventaire</h1>
+          <p className="page-subtitle tabular-nums">
+            {items.length} références · Valeur stock : {showMargin ? stockValueLabel : '—'}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2"><button onClick={() => { setInitialBarcode(''); setShowAdd(true); }} className="btn-primary"><Plus className="w-4 h-4" /> Nouveau produit</button><button onClick={() => setScanOpen(true)} className="btn-secondary"><Package className="w-4 h-4" /> Scanner un produit</button></div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setScanOpen(true)} className="btn-secondary"><Package className="w-4 h-4" /> Scanner un produit</button>
+          <button type="button" onClick={() => { setInitialBarcode(''); setShowAdd(true); }} className="btn-primary"><Plus className="w-4 h-4" /> Nouveau produit</button>
+        </div>
       </div>
 
-      <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1" role="tablist" aria-label="Sections du stock">
-        <button role="tab" aria-selected={tab === 'active'} onClick={() => setTab('active')} className={`rounded-lg px-4 py-1.5 text-sm font-semibold ${tab === 'active' ? 'bg-primary-600 text-white' : 'text-slate-600'}`}>Stock actif</button>
-        <button role="tab" aria-selected={tab === 'archive'} onClick={() => setTab('archive')} className={`flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-sm font-semibold ${tab === 'archive' ? 'bg-primary-600 text-white' : 'text-slate-600'}`}><Archive className="h-4 w-4" />Archive vendus (IMEI)</button>
+      <div className="segmented" role="tablist" aria-label="Sections du stock">
+        <button type="button" role="tab" aria-selected={tab === 'active'} onClick={() => setTab('active')} className={`segmented-btn ${tab === 'active' ? 'segmented-btn-active' : ''}`}>Stock actif</button>
+        <button type="button" role="tab" aria-selected={tab === 'archive'} onClick={() => setTab('archive')} className={`segmented-btn inline-flex items-center gap-1.5 ${tab === 'archive' ? 'segmented-btn-active' : ''}`}><Archive className="h-3.5 w-3.5" /> Archive vendus (IMEI)</button>
       </div>
 
       {tab === 'archive' ? <SoldImeiArchive key={archiveSearch} initialSearch={archiveSearch} /> : (<>
-      <div className="mb-4 flex gap-2 flex-wrap">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher..."
+            placeholder="Rechercher produit, SKU ou code-barres..."
             className="input pl-9"
           />
         </div>
-        <button
-          onClick={() => setFilter('all')}
-          className={filter === 'all' ? 'btn-primary' : 'btn-secondary'}
-        >Tous</button>
-        <button
-          onClick={() => setFilter('phones')}
-          className={filter === 'phones' ? 'btn-primary' : 'btn-secondary'}
-        >Téléphones</button>
-        <button
-          onClick={() => setFilter('accessories')}
-          className={filter === 'accessories' ? 'btn-primary' : 'btn-secondary'}
-        >Accessoires</button>
-        <button
-          onClick={() => setFilter('low')}
-          className={filter === 'low' ? 'btn-danger' : 'btn-secondary'}
-        >
-          <AlertTriangle className="w-4 h-4" /> Stock bas
-        </button>
+        <div className="segmented" role="tablist" aria-label="Filtrer le stock">
+          <button type="button" role="tab" aria-selected={filter === 'all'} onClick={() => setFilter('all')} className={`segmented-btn ${filter === 'all' ? 'segmented-btn-active' : ''}`}>Tous</button>
+          <button type="button" role="tab" aria-selected={filter === 'phones'} onClick={() => setFilter('phones')} className={`segmented-btn ${filter === 'phones' ? 'segmented-btn-active' : ''}`}>Téléphones</button>
+          <button type="button" role="tab" aria-selected={filter === 'accessories'} onClick={() => setFilter('accessories')} className={`segmented-btn ${filter === 'accessories' ? 'segmented-btn-active' : ''}`}>Accessoires</button>
+          <button type="button" role="tab" aria-selected={filter === 'low'} onClick={() => setFilter('low')} className={`segmented-btn inline-flex items-center gap-1.5 ${filter === 'low' ? '!bg-error-600 !text-white shadow-sm' : ''}`}>
+            <AlertTriangle className="h-3.5 w-3.5" /> Stock bas
+          </button>
+        </div>
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 text-sm" role="status" aria-label="Totaux de l’affichage en cours">
-        <p className="text-slate-700">
-          <b>{filtered.length}</b> référence{filtered.length > 1 ? 's' : ''} · <b>{shownQty}</b> en stock
-          {showMargin && <> · Achat : <b>{joinByCurrency(shownTotals, (t) => t.cost)}</b> · Vente potentielle : <b>{joinByCurrency(shownTotals, (t) => t.sale)}</b></>}
+      <div className="card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm" role="status" aria-label="Totaux de l’affichage en cours">
+        <p className="text-slate-600 tabular-nums">
+          <strong className="text-slate-900">{filtered.length}</strong> référence{filtered.length > 1 ? 's' : ''} · <strong className="text-slate-900">{shownQty}</strong> en stock
+          {showMargin && <> · Achat : <strong className="text-slate-900">{joinByCurrency(shownTotals, (t) => t.cost)}</strong> · Vente potentielle : <strong className="text-primary-700">{joinByCurrency(shownTotals, (t) => t.sale)}</strong></>}
         </p>
-        <button type="button" className="btn-secondary" disabled={filtered.length === 0} onClick={() => exportStockCsv(filtered, { fallbackCurrency: currency, includeCosts: showMargin })}><Download className="w-4 h-4" /> Exporter l’inventaire (CSV)</button>
+        <button type="button" className="btn-secondary btn-sm" disabled={filtered.length === 0} onClick={() => exportStockCsv(filtered, { fallbackCurrency: currency, includeCosts: showMargin })}><Download className="w-3.5 h-3.5" /> Exporter CSV</button>
       </div>
 
       <div className="card overflow-x-auto">
-        <table className="w-full text-sm min-w-[600px]">
-          <thead className="bg-slate-50 border-b border-slate-200">
+        <table className="w-full min-w-[640px] text-sm">
+          <thead>
             <tr>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">Produit</th>
-              <th className="text-left px-4 py-2.5 font-medium text-slate-600">SKU</th>
-              <th className="text-right px-4 py-2.5 font-medium text-slate-600">Stock</th>
-              {showMargin && <th className="text-right px-4 py-2.5 font-medium text-slate-600">PA</th>}
-              <th className="text-right px-4 py-2.5 font-medium text-slate-600">PV</th>
-              <th className="text-center px-4 py-2.5 font-medium text-slate-600">Actions</th>
+              <th className="px-4 py-2.5 text-left">Produit</th>
+              <th className="px-4 py-2.5 text-left">SKU</th>
+              <th className="px-4 py-2.5 text-right">Stock</th>
+              {showMargin && <th className="px-4 py-2.5 text-right">PA</th>}
+              <th className="px-4 py-2.5 text-right">PV</th>
+              <th className="px-4 py-2.5 text-center">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody>
             {filtered.map((item) => {
               const qty = item.product.is_serialized ? item.imei_in_stock : item.stock_qty;
               const isLow = qty <= item.variant.min_stock;
               return (
-                <tr key={item.variant.id} className="hover:bg-slate-50">
+                <tr key={item.variant.id}>
                   <td className="px-4 py-2.5">
-                    <div className="flex items-center gap-2">
-                      {item.product.is_serialized ? (
-                        <Smartphone className="w-4 h-4 text-slate-400" />
-                      ) : (
-                        <Package className="w-4 h-4 text-slate-400" />
-                      )}
+                    <div className="flex items-center gap-2.5">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-500">
+                        {item.product.is_serialized ? <Smartphone className="w-4 h-4" /> : <Package className="w-4 h-4" />}
+                      </span>
                       <div>
-                        <p className="font-medium text-slate-800">{item.product.brand} {item.product.model}</p>
+                        <p className="font-semibold text-slate-900">{item.product.brand} {item.product.model}</p>
                         <p className="text-xs text-slate-400">
                           {item.variant.attributes && typeof item.variant.attributes === 'object'
-                            ? Object.entries(item.variant.attributes as Record<string, string>).map(([k, v]) => v).join(' · ')
+                            ? Object.entries(item.variant.attributes as Record<string, string>).map(([, v]) => v).join(' · ')
                             : item.product.category}
                         </p>
                       </div>
                     </div>
                   </td>
-                  <td className="px-4 py-2.5 text-xs text-slate-500 font-mono">{item.variant.sku}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <span className={isLow ? 'text-error-600 font-bold' : 'text-slate-700'}>
+                  <td className="px-4 py-2.5 font-mono text-xs text-slate-500">{item.variant.sku}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">
+                    <span className={isLow ? 'font-bold text-error-600' : 'font-semibold text-slate-800'}>
                       {qty}
                     </span>
                     {item.product.is_serialized && item.imei_in_stock === 0 && item.imei_sold > 0 && (
                       <button
+                        type="button"
                         onClick={() => { setArchiveSearch(`${item.product.brand} ${item.product.model}`); setTab('archive'); }}
-                        className="ml-2 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600"
+                        className="badge-slate ml-2 hover:border-slate-300"
                         title="Épuisé : les unités vendues restent tracées dans l'archive"
                       >
-                        <Archive className="h-3 w-3" /> Épuisé · {item.imei_sold} archivé(s)
+                        <Archive className="h-3 w-3" /> Épuisé · {item.imei_sold}
                       </button>
                     )}
                     {item.product.is_serialized && item.imei_in_stock > 0 && (
                       <button
+                        type="button"
                         onClick={() => setShowImeis(item.variant.id)}
-                        className="ml-2 text-xs text-primary-600 hover:underline"
+                        className="ml-2 text-xs font-semibold text-primary-600 hover:underline"
                       >
                         Voir IMEI
                       </button>
                     )}
                   </td>
                   {showMargin && (
-                    <td className="px-4 py-2.5 text-right text-slate-600">
+                    <td className="px-4 py-2.5 text-right text-slate-600 tabular-nums">
                       {formatCurrency(item.variant.purchase_price, item.variant.currency_code || currency, (item.variant.currency_code || currency) === 'CDF' ? 0 : 2)}
                     </td>
                   )}
-                  <td className="px-4 py-2.5 text-right font-medium text-slate-800">
+                  <td className="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">
                     {formatCurrency(item.variant.sale_price, item.variant.currency_code || currency, (item.variant.currency_code || currency) === 'CDF' ? 0 : 2)}
                   </td>
                   <td className="px-4 py-2.5 text-center">
                     <div className="flex justify-center gap-1">
-                      <button title="Modifier les prix, le code commercial ou ajouter un IMEI" onClick={() => setEditingItem(item)} className="text-slate-400 hover:text-primary-600 p-1">
+                      <button type="button" title="Modifier les prix, le code commercial ou ajouter un IMEI" onClick={() => setEditingItem(item)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-primary-600">
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      <button title="Voir les IMEI / unités" onClick={() => setShowImeis(item.variant.id)} className="text-slate-400 hover:text-primary-600 p-1">
+                      <button type="button" title="Voir les IMEI / unités" onClick={() => setShowImeis(item.variant.id)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-primary-600">
                         <Tag className="w-4 h-4" />
                       </button>
                     </div>
@@ -262,7 +255,7 @@ export default function StockPage() {
           </tbody>
         </table>
         {filtered.length === 0 && (
-          <div className="p-8 text-center text-slate-400 text-sm">Aucun produit trouvé</div>
+          <div className="p-10 text-center text-sm text-slate-400">Aucun produit trouvé</div>
         )}
       </div>
       </>)}
@@ -379,29 +372,31 @@ function AddProductModal({ onClose, onSaved, initialBarcode = '' }: { onClose: (
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md animate-scale-in max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white">
-          <h2 className="text-lg font-semibold text-slate-800">Nouveau produit</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
+          <h2 className="font-display text-base font-bold text-slate-900">Nouveau produit</h2>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-4 space-y-3">
-          <div className="flex gap-2">
+        <div className="space-y-3 p-5">
+          <div className="grid grid-cols-2 gap-2">
             <button
+              type="button"
               onClick={() => { setIsSerialized(true); setCategory('telephone'); }}
-              className={`flex-1 p-3 rounded-lg border-2 transition-all ${isSerialized ? 'border-primary-500 bg-primary-50' : 'border-slate-200'}`}
+              className={`rounded-xl border p-3 text-center transition-all ${isSerialized ? 'border-primary-600 bg-primary-50/70 text-primary-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
             >
-              <Smartphone className="w-5 h-5 mx-auto mb-1" />
-              <span className="text-xs">Téléphone (IMEI)</span>
+              <Smartphone className="mx-auto mb-1 h-5 w-5" />
+              <span className="text-xs font-semibold">Téléphone (IMEI)</span>
             </button>
             <button
+              type="button"
               onClick={() => { setIsSerialized(false); setCategory('accessoire'); }}
-              className={`flex-1 p-3 rounded-lg border-2 transition-all ${!isSerialized ? 'border-primary-500 bg-primary-50' : 'border-slate-200'}`}
+              className={`rounded-xl border p-3 text-center transition-all ${!isSerialized ? 'border-primary-600 bg-primary-50/70 text-primary-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
             >
-              <Package className="w-5 h-5 mx-auto mb-1" />
-              <span className="text-xs">Accessoire</span>
+              <Package className="mx-auto mb-1 h-5 w-5" />
+              <span className="text-xs font-semibold">Accessoire</span>
             </button>
           </div>
           <div>
@@ -520,18 +515,18 @@ function EditProductPricesModal({ item, onClose, onSaved }: { item: StockItem; o
       window.alert(error instanceof Error ? error.message : 'Impossible de modifier le produit.');
     } finally { setSaving(false); }
   };
-  return <div className="fixed inset-0 bg-black/40 z-50 overflow-y-auto p-3 sm:p-4" onClick={onClose}>
-    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-auto my-0 sm:my-2 max-h-[calc(100dvh-1.5rem)] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
-      <div className="p-4 border-b flex items-center justify-between shrink-0"><div><h2 className="font-semibold text-slate-800">Modifier le produit</h2><p className="text-sm text-slate-500">{item.product.brand} {item.product.model}</p></div><button onClick={onClose}><X className="w-5 h-5" /></button></div>
-      <div className="p-4 space-y-3 overflow-y-auto overscroll-contain flex-1 min-h-0">
-        <div className="rounded-lg bg-blue-50 text-blue-800 p-3 text-sm">Tu peux mettre à jour le code commercial et ajouter une unité IMEI. Un nouvel IMEI valide sera ajouté au stock avec son mouvement d’entrée ; les IMEI existants et vendus ne sont pas modifiés.</div>
-        <div><label className="label">Code commercial (code-barres)</label><div className="flex gap-2"><input className="input min-w-0 flex-1" value={barcode} onChange={e => setBarcode(e.target.value)} placeholder="Code commercial"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('barcode')}><Camera className="h-4 w-4"/> Scanner</button></div></div>
+  return <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 p-3 backdrop-blur-[2px] sm:p-4" onClick={onClose}>
+    <div className="mx-auto my-0 flex max-h-[calc(100dvh-1.5rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:my-2" onClick={(e) => e.stopPropagation()}>
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-3.5"><div><h2 className="font-display text-base font-bold text-slate-900">Modifier le produit</h2><p className="text-xs text-slate-500">{item.product.brand} {item.product.model}</p></div><button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="w-5 h-5" /></button></div>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-5">
+        <div className="rounded-xl border border-primary-200 bg-primary-50/70 p-3 text-xs text-primary-800">Tu peux mettre à jour le code commercial et ajouter une unité IMEI. Un nouvel IMEI valide sera ajouté au stock avec son mouvement d’entrée ; les IMEI existants et vendus ne sont pas modifiés.</div>
+        <div><label className="label">Code commercial (code-barres)</label><div className="flex gap-2"><input className="input min-w-0 flex-1 font-mono" value={barcode} onChange={e => setBarcode(e.target.value)} placeholder="Code commercial"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('barcode')}><Camera className="h-4 w-4"/> Scanner</button></div></div>
         {item.product.is_serialized && <><div><label className="label">Nouvel IMEI 1 (15 chiffres)</label><div className="flex gap-2"><input inputMode="numeric" className="input min-w-0 flex-1 font-mono" maxLength={15} value={newImei} onChange={e => setNewImei(e.target.value.replace(/\D/g, '').slice(0,15))} placeholder="Scanner l’IMEI"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei')}><Camera className="h-4 w-4"/> Scanner</button></div></div><div><label className="label">IMEI 2 (facultatif)</label><div className="flex gap-2"><input inputMode="numeric" className="input min-w-0 flex-1 font-mono" maxLength={15} value={newImei2} onChange={e => setNewImei2(e.target.value.replace(/\D/g, '').slice(0,15))} placeholder="IMEI 2"/><button type="button" className="btn-secondary shrink-0" onClick={() => setScanField('imei2')}><Camera className="h-4 w-4"/> Scanner</button></div></div></>}
         <div><label className="label">Devise des prix</label><select value={priceCurrency} onChange={(e) => setPriceCurrency(e.target.value as 'USD' | 'CDF')} className="input"><option value="USD">USD — Dollar</option><option value="CDF">CDF — Franc congolais</option></select></div>
-        <div><label className="label">Prix de vente ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input" value={salePrice} onChange={(e) => setSalePrice(e.target.value)} /></div>
-        <div><label className="label">Prix d’achat ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input" value={purchasePrice} onChange={(e) => setPurchasePrice(e.target.value)} /></div>
-        <div><label className="label">Prix de gros ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input" value={wholesalePrice} onChange={(e) => setWholesalePrice(e.target.value)} /></div>
-        <div className="sticky bottom-0 flex gap-2 border-t bg-white p-3 -mx-4 -mb-4 mt-2 shrink-0"><button onClick={onClose} className="btn-secondary flex-1">Annuler</button><LoadingButton onClick={save} loading={saving} loadingText="Enregistrement…" className="btn-primary flex-1">Enregistrer les modifications</LoadingButton></div>
+        <div><label className="label">Prix de vente ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input tabular-nums" value={salePrice} onChange={(e) => setSalePrice(e.target.value)} /></div>
+        <div><label className="label">Prix d’achat ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input tabular-nums" value={purchasePrice} onChange={(e) => setPurchasePrice(e.target.value)} /></div>
+        <div><label className="label">Prix de gros ({priceCurrency})</label><input type="number" min="0" step={priceCurrency === 'CDF' ? '1' : '0.01'} className="input tabular-nums" value={wholesalePrice} onChange={(e) => setWholesalePrice(e.target.value)} /></div>
+        <div className="sticky bottom-0 -mx-5 -mb-5 mt-2 flex shrink-0 gap-2 border-t border-slate-200 bg-white px-5 py-3"><button type="button" onClick={onClose} className="btn-secondary flex-1">Annuler</button><LoadingButton onClick={save} loading={saving} loadingText="Enregistrement…" className="btn-primary flex-1">Enregistrer</LoadingButton></div>
       </div>
       {scanField && <CameraScanner onDetected={(value) => { if (scanField === 'barcode') setBarcode(value); else if (scanField === 'imei') setNewImei(value.replace(/\D/g, '').slice(0,15)); else setNewImei2(value.replace(/\D/g, '').slice(0,15)); setScanField(null); }} onClose={() => setScanField(null)} />}
     </div>
@@ -540,7 +535,6 @@ function EditProductPricesModal({ item, onClose, onSaved }: { item: StockItem; o
 
 function ImeiListModal({ variantId, onClose }: { variantId: string; onClose: () => void }) {
   const [imeis, setImeis] = useState<ImeiUnit[]>([]);
-  const { store } = useAuth();
 
   useEffect(() => {
     (async () => {
@@ -552,19 +546,19 @@ function ImeiListModal({ variantId, onClose }: { variantId: string; onClose: () 
   }, [variantId]);
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md animate-scale-in max-h-[80vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white">
-          <h2 className="text-lg font-semibold text-slate-800">IMEI / Unités</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="max-h-[80vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
+          <h2 className="font-display text-base font-bold text-slate-900">IMEI / Unités</h2>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-4 space-y-2">
+        <div className="divide-y divide-slate-100 p-2">
           {imeis.map((iu) => (
-            <div key={iu.id} className="flex items-center justify-between p-2.5 bg-slate-50 rounded-lg">
+            <div key={iu.id} className="flex items-center justify-between rounded-lg px-3 py-2.5 hover:bg-slate-50">
               <div>
-                <p className="font-mono text-sm text-slate-800">{iu.imei1}</p>
+                <p className="font-mono text-sm font-medium text-slate-800">{iu.imei1}</p>
                 {iu.imei2 && <p className="font-mono text-xs text-slate-400">IMEI2: {iu.imei2}</p>}
               </div>
               <span className={
@@ -577,7 +571,7 @@ function ImeiListModal({ variantId, onClose }: { variantId: string; onClose: () 
             </div>
           ))}
           {imeis.length === 0 && (
-            <p className="text-center text-slate-400 text-sm py-4">Aucune unité enregistrée</p>
+            <p className="py-6 text-center text-sm text-slate-400">Aucune unité enregistrée</p>
           )}
         </div>
       </div>

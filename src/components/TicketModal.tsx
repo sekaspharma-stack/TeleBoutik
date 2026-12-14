@@ -89,10 +89,10 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
 
   if (loadError) {
     return (
-      <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={onClose}>
-        <div className="bg-white rounded-2xl shadow-2xl p-5 max-w-sm w-full space-y-3" onClick={(e) => e.stopPropagation()} role="alert">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+        <div className="w-full max-w-sm space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()} role="alert">
           <p className="text-sm font-semibold text-error-700">{loadError}</p>
-          <button onClick={onClose} className="btn-secondary w-full">Fermer</button>
+          <button type="button" onClick={onClose} className="btn-secondary w-full">Fermer</button>
         </div>
       </div>
     );
@@ -177,25 +177,32 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
   const BadgeIcon = badge.icon;
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full animate-scale-in max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()} style={{ maxWidth: store.ticket_width === '58' ? '340px' : '420px' }}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-success-100 rounded-full flex items-center justify-center">
-              {mode === 'success' ? <Check className="w-5 h-5 text-success-600" /> : <ReceiptIcon className="w-4 h-4 text-success-600" />}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="w-full max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()} style={{ maxWidth: store.ticket_width === '58' ? '340px' : '420px' }}>
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-50 text-emerald-700">
+              {mode === 'success' ? <Check className="h-4 w-4" /> : <ReceiptIcon className="h-4 w-4" />}
             </div>
-            <h2 className="text-lg font-semibold text-slate-800">{mode === 'success' ? 'Vente réussie' : 'Reçu de vente'}</h2>
+            <h2 className="font-display text-base font-bold text-slate-900">{mode === 'success' ? 'Vente réussie' : 'Reçu de vente'}</h2>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="Fermer"><X className="w-5 h-5" /></button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            aria-label="Fermer"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         <div className="p-4 space-y-3">
           {(mode === 'view' || integrity === 'tampered') && (
-            <div className={`flex items-start gap-2 rounded-lg p-2.5 text-xs font-semibold ${badge.cls}`} role="status">
+            <div className={`flex items-start gap-2 rounded-xl border border-slate-200 p-2.5 text-xs font-semibold ${badge.cls}`} role="status">
               <BadgeIcon className="mt-0.5 h-4 w-4 shrink-0" />{badge.text}
             </div>
           )}
-          {sale.status === 'cancelled' && <div className="rounded-lg bg-error-50 p-2.5 text-xs font-bold text-error-700">VENTE ANNULÉE — ce reçu n’a plus de valeur comptable.</div>}
+          {sale.status === 'cancelled' && <div className="rounded-xl border border-red-200 bg-error-50 p-2.5 text-xs font-bold text-error-700">VENTE ANNULÉE — ce reçu n’a plus de valeur comptable.</div>}
 
           <div id="ticket-print" style={{ background: '#fff', color: '#000', fontFamily: "'Courier New', Courier, monospace", fontSize: 12, lineHeight: 1.35, padding: '12px 10px', border: '1px solid #e2e8f0', borderRadius: 8 }}>
             <div style={{ textAlign: 'center' }}>
@@ -250,19 +257,19 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
           </div>
         </div>
 
-        <label className="mx-4 mb-2 flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
-          <input type="checkbox" checked={compatMode} onChange={(e) => setCompatMode(e.target.checked)} className="rounded border-slate-300" />
+        <label className="mx-4 mb-2.5 flex cursor-pointer select-none items-center gap-2 text-xs text-slate-600">
+          <input type="checkbox" checked={compatMode} onChange={(e) => setCompatMode(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-primary-600" />
           Mode compatible thermique (sans logo, paquets 20 octets)
         </label>
-        {printMessage && <div className="mx-4 mb-2 rounded-lg bg-slate-100 p-2 text-xs text-slate-700" role="status">{printMessage}</div>}
-        <div className="p-4 border-t border-slate-200 flex flex-wrap gap-2 sticky bottom-0 bg-white">
-          <button type="button" onClick={() => void handlePrint('thermal')} disabled={printing || !ready} className="btn-primary flex-1 disabled:opacity-60" title="Imprimer sur une imprimante thermique Bluetooth compatible"><Printer className="w-4 h-4" />{printing ? 'Envoi…' : 'Thermique Bluetooth'}</button>
-          {isAndroidBrowser() && <button type="button" onClick={() => void handlePrint('rawbt')} disabled={printing || !ready} className="btn-secondary flex-1 disabled:opacity-60" title="Envoyer le ticket ESC/POS via l’application Android RawBT (imprimantes Bluetooth classiques SPP)"><Printer className="w-4 h-4" />Via RawBT (Android)</button>}
-          <button type="button" onClick={() => void handlePrint('a4')} disabled={printing || !ready} className="btn-primary flex-1 disabled:opacity-60" title="Imprimer la facture sur la moitié d’une feuille A4"><FileText className="w-4 h-4" />Facture ½ A4</button>
-          <button type="button" onClick={() => void handlePrint('system')} disabled={printing || !ready} className="btn-secondary flex-1 disabled:opacity-60"><Printer className="w-4 h-4" />Impression système / PDF</button>
-          {canShareReceiptNative() && <button type="button" onClick={() => void handlePrint('share')} disabled={printing || !ready} className="btn-secondary flex-1 disabled:opacity-60" title="Partager le texte du reçu via la feuille de partage native"><ReceiptIcon className="w-4 h-4" />Partager le reçu</button>}
-          <button disabled={!ready} onClick={() => shareReceiptOnWhatsApp({ store: store.name, ticket: sale.ticket_number, reference: ref, date: formatDateTime(sale.sale_date), total: formatCurrency(sale.total, currency, decimals) })} className="btn-secondary disabled:opacity-60" title="Partager la référence du reçu via WhatsApp"><MessageCircle className="w-4 h-4" /> WhatsApp</button>
-          <button onClick={onClose} className="btn-secondary">Fermer</button>
+        {printMessage && <div className="mx-4 mb-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700" role="status">{printMessage}</div>}
+        <div className="sticky bottom-0 flex flex-wrap gap-2 border-t border-slate-200 bg-white px-4 py-3">
+          <button type="button" onClick={() => void handlePrint('thermal')} disabled={printing || !ready} className="btn-primary btn-sm flex-1 disabled:opacity-60" title="Imprimer sur une imprimante thermique Bluetooth compatible"><Printer className="h-3.5 w-3.5" />{printing ? 'Envoi…' : 'Thermique Bluetooth'}</button>
+          {isAndroidBrowser() && <button type="button" onClick={() => void handlePrint('rawbt')} disabled={printing || !ready} className="btn-secondary btn-sm flex-1 disabled:opacity-60" title="Envoyer le ticket ESC/POS via l’application Android RawBT (imprimantes Bluetooth classiques SPP)"><Printer className="h-3.5 w-3.5" />Via RawBT (Android)</button>}
+          <button type="button" onClick={() => void handlePrint('a4')} disabled={printing || !ready} className="btn-primary btn-sm flex-1 disabled:opacity-60" title="Imprimer la facture sur la moitié d’une feuille A4"><FileText className="h-3.5 w-3.5" />Facture ½ A4</button>
+          <button type="button" onClick={() => void handlePrint('system')} disabled={printing || !ready} className="btn-secondary btn-sm flex-1 disabled:opacity-60"><Printer className="h-3.5 w-3.5" />Impression système / PDF</button>
+          {canShareReceiptNative() && <button type="button" onClick={() => void handlePrint('share')} disabled={printing || !ready} className="btn-secondary btn-sm flex-1 disabled:opacity-60" title="Partager le texte du reçu via la feuille de partage native"><ReceiptIcon className="h-3.5 w-3.5" />Partager le reçu</button>}
+          <button type="button" disabled={!ready} onClick={() => shareReceiptOnWhatsApp({ store: store.name, ticket: sale.ticket_number, reference: ref, date: formatDateTime(sale.sale_date), total: formatCurrency(sale.total, currency, decimals) })} className="btn-secondary btn-sm disabled:opacity-60" title="Partager la référence du reçu via WhatsApp"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</button>
+          <button type="button" onClick={onClose} className="btn-secondary btn-sm">Fermer</button>
         </div>
       </div>
     </div>

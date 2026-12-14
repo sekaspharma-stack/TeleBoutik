@@ -281,103 +281,117 @@ export default function POSPage() {
   if (!user || !store) return null;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-4 lg:h-[calc(100vh-60px)]">
-      <div className="flex-1 flex flex-col min-h-[50vh] lg:min-h-0">
+    <div className="flex flex-col lg:flex-row gap-4 lg:h-[calc(100vh-8.25rem)]">
+      {/* Zone recherche & catalogue */}
+      <div className="flex-1 flex flex-col min-h-[45vh] lg:min-h-0">
         <div className="mb-3">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleBarcodeSearch()}
-              placeholder="Rechercher par nom, SKU, code-barres ou scanner IMEI..."
-              className="input pl-10 pr-12 text-base"
+              placeholder="Rechercher produit, SKU, code-barres ou scanner IMEI…"
+              className="input h-11 pl-10 pr-12 text-sm"
               autoFocus
             />
             <button
+              type="button"
               onClick={() => { setScanMode(true); setError(''); setUnknownBarcode(''); }}
-              className={`absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg transition-colors ${scanMode ? 'bg-primary-100 text-primary-600' : 'text-slate-400 hover:bg-slate-100'}`}
+              title="Scanner code-barres / IMEI"
+              aria-label="Scanner code-barres ou IMEI"
+              className={`absolute right-2 top-1/2 -translate-y-1/2 grid h-8 w-8 place-items-center rounded-lg transition-colors ${scanMode ? 'bg-primary-100 text-primary-700' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'}`}
             >
-              <Scan className="w-5 h-5" />
+              <Scan className="w-4 h-4" />
             </button>
           </div>
-          {error && <p className="text-error-600 text-sm mt-2 animate-fade-in" role="alert">{error}</p>}
-          {unknownBarcode && <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-semibold text-amber-900">Produit introuvable</p><p className="text-amber-800">Code : {unknownBarcode}</p><div className="mt-2 flex flex-wrap gap-2"><button className="btn-secondary" onClick={() => { setUnknownBarcode(''); setScanMode(true); }}>Scanner à nouveau</button><button className="btn-primary" onClick={() => navigate('/stock', { state: { scannedBarcode: unknownBarcode, openCreateProduct: true } })}>Enregistrer ce produit</button></div></div>}
+          {error && <p className="text-red-600 text-xs font-medium mt-2 animate-fade-in" role="alert">{error}</p>}
+          {unknownBarcode && (
+            <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
+              <p className="font-bold text-amber-900">Produit introuvable · <span className="font-mono">{unknownBarcode}</span></p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" className="btn-secondary btn-sm" onClick={() => { setUnknownBarcode(''); setScanMode(true); }}>Scanner à nouveau</button>
+                <button type="button" className="btn-primary btn-sm" onClick={() => navigate('/stock', { state: { scannedBarcode: unknownBarcode, openCreateProduct: true } })}>Créer dans le stock</button>
+              </div>
+            </div>
+          )}
         </div>
 
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto pr-0.5">
           {results.length > 0 ? (
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
-              {results.map((r) => (
-                <button
-                  key={r.variant.id}
-                  onClick={() => handleAddProduct(r)}
-                  className="card p-3 text-left hover:border-primary-300 hover:shadow-md transition-all active:scale-95"
-                >
-                  <div className="flex items-start justify-between mb-1">
-                    <span className="text-xs font-medium text-primary-600">{r.product.brand}</span>
-                    {r.product.is_serialized ? (
-                      r.imei_available > 0 ? (
-                        <span className="badge-success">{r.imei_available} en stock</span>
-                      ) : (
-                        <span className="badge-error">Rupture</span>
-                      )
-                    ) : (
-                      <span className={r.stock_qty > 0 ? 'badge-success' : 'badge-error'}>
-                        {r.stock_qty > 0 ? `${r.stock_qty} en stock` : 'Rupture'}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm font-medium text-slate-800 truncate">
-                    {r.product.model}
-                  </p>
-                  <p className="text-xs text-slate-400 truncate">
-                    {r.variant.attributes && typeof r.variant.attributes === 'object'
-                      ? Object.entries(r.variant.attributes as Record<string, string>).map(([k, v]) => v).join(' · ')
-                      : ''}
-                  </p>
-                  <p className="text-base font-bold text-slate-900 mt-1">
-                    {formatCurrency(r.variant.sale_price, r.variant.currency_code || store?.currency || 'USD', (r.variant.currency_code || store?.currency || 'USD') === 'CDF' ? 0 : (store?.currency_decimals ?? 2))}
-                  </p>
-                </button>
-              ))}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {results.map((r) => {
+                const stock = r.product.is_serialized ? r.imei_available : r.stock_qty;
+                return (
+                  <button
+                    key={r.variant.id}
+                    type="button"
+                    onClick={() => handleAddProduct(r)}
+                    className="card p-3.5 flex flex-col justify-between text-left"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600 truncate">{r.product.brand}</span>
+                        <span className={stock > 0 ? 'badge-success' : 'badge-error'}>
+                          {stock > 0 ? `${stock} dispo` : 'Rupture'}
+                        </span>
+                      </div>
+                      <p className="font-display text-sm font-bold text-slate-900 leading-snug line-clamp-2">
+                        {r.product.model}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                        {r.variant.attributes && typeof r.variant.attributes === 'object'
+                          ? Object.entries(r.variant.attributes as Record<string, string>).map(([, v]) => v).join(' · ')
+                          : ''}
+                      </p>
+                    </div>
+                    <p className="font-display text-base font-bold text-slate-900 mt-2.5 tabular-nums">
+                      {formatCurrency(r.variant.sale_price, r.variant.currency_code || store?.currency || 'USD', (r.variant.currency_code || store?.currency || 'USD') === 'CDF' ? 0 : (store?.currency_decimals ?? 2))}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             !searchQuery && (
-              <div className="flex flex-col items-center justify-center h-full text-slate-400">
-                <ShoppingCart className="w-16 h-16 mb-3 opacity-30" />
-                <p className="text-sm">Recherchez un produit ou scannez un code-barres</p>
-                <p className="text-xs mt-1">{cart.items.length} article(s) dans le panier</p>
+              <div className="card flex flex-col items-center justify-center h-full min-h-[240px] border-dashed text-slate-400 p-6 text-center">
+                <div className="mb-3 grid h-12 w-12 place-items-center rounded-xl bg-slate-100 text-slate-400">
+                  <ShoppingCart className="w-6 h-6" />
+                </div>
+                <p className="font-display text-sm font-semibold text-slate-700">Prêt pour l’encaissement</p>
+                <p className="text-xs text-slate-500 mt-1 max-w-xs">Tapez un modèle, un SKU ou scannez un code-barres / IMEI pour ajouter un article.</p>
               </div>
             )
           )}
         </div>
       </div>
 
-      <div className="w-full lg:w-96 flex flex-col bg-white rounded-xl border border-slate-200 shadow-sm h-[58vh] min-h-[320px] lg:h-auto lg:max-h-full lg:min-h-0 shrink-0">
-        <div className="p-3 border-b border-slate-200">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="font-semibold text-slate-800 flex items-center gap-2">
-              <ShoppingCart className="w-5 h-5 text-primary-600" />
-              Panier ({cart.items.length})
+      {/* Panier fixe droit */}
+      <aside className="card w-full lg:w-[23rem] xl:w-[25rem] flex flex-col overflow-hidden h-[58vh] min-h-[340px] lg:h-auto lg:max-h-full lg:min-h-0 shrink-0">
+        <div className="p-3.5 border-b border-slate-200 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
+              <ShoppingCart className="w-4 h-4 text-primary-600" />
+              <span>Panier</span>
+              <span className="badge-slate">{cart.items.length}</span>
             </h2>
             {cart.items.length > 0 && (
-              <button onClick={() => cart.clear()} className="text-xs text-slate-400 hover:text-error-600">
+              <button type="button" onClick={() => cart.clear()} className="text-xs font-semibold text-slate-400 hover:text-red-600">
                 Vider
               </button>
             )}
           </div>
           {cart.customerId ? (
-            <div className="flex items-center gap-2 rounded-lg border border-success-500/40 bg-success-50 px-3 py-2" aria-live="polite">
-              <UserCheck className="h-5 w-5 shrink-0 text-success-600" />
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2" aria-live="polite">
+              <UserCheck className="h-4 w-4 shrink-0 text-emerald-700" />
               <button type="button" onClick={() => setShowCustomerPicker(true)} className="min-w-0 flex-1 text-left" aria-label="Changer le client">
-                <p className="truncate text-sm font-semibold text-slate-800">{cart.customerName}</p>
-                <p className="flex items-center gap-1 truncate text-xs text-slate-500">
+                <p className="truncate text-xs font-bold text-slate-900">{cart.customerName}</p>
+                <p className="flex items-center gap-1 truncate text-[11px] text-slate-500">
                   <Phone className="h-3 w-3 shrink-0" />{cart.customerPhone || 'Sans numéro'}
                 </p>
                 {(cart.customerDebts.length > 0 || cart.customerBalance > 0) && (
-                  <p className="text-xs font-medium text-amber-700">
+                  <p className="text-[11px] font-semibold text-amber-700">
                     Solde dû :{' '}
                     {cart.customerDebts.length > 0
                       ? cart.customerDebts.map((d) => formatCurrency(d.balance, d.currency_code, d.currency_code === 'CDF' ? 0 : 2)).join(' · ')
@@ -385,81 +399,90 @@ export default function POSPage() {
                   </p>
                 )}
               </button>
-              <button type="button" onClick={() => cart.setCustomer(null, '')} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg hover:bg-white/60" aria-label="Retirer le client du panier">
-                <X className="h-4 w-4 text-slate-500" />
+              <button type="button" onClick={() => cart.setCustomer(null, '')} className="grid h-7 w-7 shrink-0 place-items-center rounded-md hover:bg-white/60" aria-label="Retirer le client du panier">
+                <X className="h-3.5 w-3.5 text-slate-500" />
               </button>
             </div>
           ) : (
             <button
               type="button"
               onClick={() => setShowCustomerPicker(true)}
-              className="w-full flex items-center gap-2 px-3 py-2 bg-slate-50 rounded-lg text-sm text-slate-600 hover:bg-slate-100 transition-colors"
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600 hover:bg-slate-100"
             >
-              <User className="w-4 h-4" />
-              Client de passage — appuyer pour choisir
+              <User className="w-3.5 h-3.5 text-slate-400" />
+              <span>Client de passage · Appuyer pour associer</span>
             </button>
           )}
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-2">
           {cart.items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-full text-slate-300">
-              <Tag className="w-10 h-10 mb-2" />
-              <p className="text-sm">Panier vide</p>
+            <div className="flex flex-col items-center justify-center h-full text-slate-400 py-8">
+              <Tag className="w-8 h-8 mb-2 opacity-35" />
+              <p className="text-xs font-medium">Aucun article dans le panier</p>
             </div>
           ) : (
             cart.items.map((item) => (
-              <div key={item.key} className="bg-slate-50 rounded-lg p-2.5">
+              <div key={item.key} className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-slate-800 whitespace-normal break-words leading-snug">
+                    <p className="text-xs font-bold text-slate-900 whitespace-normal break-words leading-snug">
                       {item.product.brand} {item.product.model}
                     </p>
-                    <p className="text-xs text-slate-500 whitespace-normal break-all mt-1">
-                      {item.imei1 ? `IMEI: ${item.imei1}` : `Code: ${item.variant.sku || '—'}`}
+                    <p className="font-mono text-[11px] text-slate-500 whitespace-normal break-all mt-0.5">
+                      {item.imei1 ? `IMEI ${item.imei1}` : `SKU ${item.variant.sku || '—'}`}
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => cart.removeItem(item.key)}
-                    className="text-slate-300 hover:text-error-600 p-1"
+                    aria-label="Retirer l'article"
+                    className="text-slate-400 hover:text-red-600 p-1"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                <div className="flex items-center gap-2 mt-2">
-                  {!item.isSerialized && (
-                    <div className="flex items-center gap-1">
+                <div className="flex items-center justify-between gap-2 mt-2">
+                  {!item.isSerialized ? (
+                    <div className="inline-flex items-center rounded-md border border-slate-200 bg-white">
                       <button
+                        type="button"
                         onClick={() => cart.updateQuantity(item.key, item.quantity - 1)}
-                        className="w-7 h-7 rounded bg-white border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-slate-100"
+                        className="h-7 w-7 flex items-center justify-center text-slate-500 hover:bg-slate-100"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <span className="w-8 text-center text-sm font-medium">{item.quantity}</span>
+                      <span className="w-7 text-center text-xs font-bold tabular-nums">{item.quantity}</span>
                       <button
+                        type="button"
                         onClick={() => cart.updateQuantity(item.key, item.quantity + 1)}
-                        className="w-7 h-7 rounded bg-white border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-slate-100"
+                        className="h-7 w-7 flex items-center justify-center text-slate-500 hover:bg-slate-100"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
                     </div>
+                  ) : (
+                    <span className="badge-primary">Unité IMEI</span>
                   )}
-                  {item.isSerialized && (
-                    <span className="badge-primary text-[10px]">Unité unique</span>
-                  )}
-                  <div className="flex-1 text-right">
-                    {item.variant.wholesale_price > 0 && <button type="button" onClick={() => cart.applyWholesalePrice(item.key)} className="text-[11px] text-primary-600 hover:underline block ml-auto mb-1">Prix de gros: {formatCurrency(item.variant.wholesale_price, currency, decimals)}</button>}
-                    <input
-                      type="number"
-                      value={item.unitPrice}
-                      onChange={(e) => cart.updatePrice(item.key, parseFloat(e.target.value) || 0)}
-                      className="w-20 text-right text-sm border border-slate-200 rounded px-1 py-0.5"
-                    />
-                    <span className="text-xs text-slate-400 ml-1">{currency}</span>
+                  <div className="text-right">
+                    {item.variant.wholesale_price > 0 && (
+                      <button type="button" onClick={() => cart.applyWholesalePrice(item.key)} className="text-[11px] font-semibold text-primary-600 hover:underline block ml-auto mb-0.5">
+                        Gros : {formatCurrency(item.variant.wholesale_price, currency, decimals)}
+                      </button>
+                    )}
+                    <div className="flex items-center justify-end gap-1">
+                      <input
+                        type="number"
+                        value={item.unitPrice}
+                        onChange={(e) => cart.updatePrice(item.key, parseFloat(e.target.value) || 0)}
+                        className="w-20 text-right text-xs font-semibold border border-slate-200 bg-white rounded-md px-1.5 py-1 tabular-nums"
+                      />
+                      <span className="text-[11px] font-medium text-slate-400">{currency}</span>
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center justify-between mt-1.5">
-                  <span className="text-sm font-semibold text-slate-800">
+                <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-slate-200/70">
+                  <span className="text-xs font-bold text-slate-900 tabular-nums">
                     {formatCurrency(item.unitPrice * item.quantity - item.discount, currency, decimals)}
                   </span>
                   <input
@@ -467,7 +490,7 @@ export default function POSPage() {
                     placeholder="Remise"
                     value={item.discount || ''}
                     onChange={(e) => cart.updateItemDiscount(item.key, parseFloat(e.target.value) || 0)}
-                    className="w-20 text-right text-xs border border-slate-200 rounded px-1 py-0.5"
+                    className="w-20 text-right text-[11px] border border-slate-200 bg-white rounded-md px-1.5 py-0.5 tabular-nums"
                   />
                 </div>
               </div>
@@ -475,32 +498,32 @@ export default function POSPage() {
           )}
         </div>
 
-        <div className="shrink-0 p-3 border-t border-slate-200 space-y-2 bg-white">
-          <div className="flex items-center justify-between text-sm">
+        <div className="shrink-0 p-3.5 border-t border-slate-200 space-y-2 bg-white">
+          <div className="flex items-center justify-between text-xs">
             <span className="text-slate-500">Sous-total</span>
-            <span className="font-medium">{formatCurrency(cart.getSubtotal(), currency, decimals)}</span>
+            <span className="font-semibold text-slate-800 tabular-nums">{formatCurrency(cart.getSubtotal(), currency, decimals)}</span>
           </div>
-          <div className="flex items-center justify-between text-sm">
+          <div className="flex items-center justify-between text-xs">
             <span className="text-slate-500">Remise globale</span>
             <input
               type="number"
               value={cart.globalDiscount || ''}
               onChange={(e) => cart.setGlobalDiscount(parseFloat(e.target.value) || 0)}
               placeholder="0"
-              className="w-24 text-right text-sm border border-slate-200 rounded px-2 py-1"
+              className="w-24 text-right text-xs border border-slate-200 rounded-md px-2 py-1 tabular-nums"
             />
           </div>
           {store.tax_enabled && store.tax_rate > 0 && (
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex items-center justify-between text-xs">
               <span className="text-slate-500">TVA ({store.tax_rate}%)</span>
-              <span className="font-medium">
+              <span className="font-semibold text-slate-800 tabular-nums">
                 {formatCurrency(cart.getTotal() * store.tax_rate / 100, currency, decimals)}
               </span>
             </div>
           )}
-          <div className="flex items-center justify-between text-lg font-bold pt-2 border-t border-slate-100">
-            <span className="text-slate-800">Total</span>
-            <span className="text-primary-700">
+          <div className="flex items-baseline justify-between pt-2 border-t border-slate-200">
+            <span className="font-display text-sm font-bold text-slate-900">Total à encaisser</span>
+            <span className="font-display text-xl font-bold text-primary-700 tabular-nums">
               {formatCurrency(
                 store.tax_enabled ? cart.getTotal() * (1 + store.tax_rate / 100) : cart.getTotal(),
                 currency,
@@ -509,13 +532,13 @@ export default function POSPage() {
             </span>
           </div>
           {checkoutError && (
-            <div className="flex items-start gap-2 rounded-lg border border-error-500/40 bg-error-50 p-2.5 text-sm text-error-700" role="alert">
+            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700" role="alert">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="min-w-0 flex-1">
                 <p>{checkoutError}</p>
                 {checkoutError.startsWith('Aucune caisse') && (
-                  <button type="button" onClick={() => navigate('/cash')} className="mt-1.5 inline-flex items-center gap-1 font-semibold underline">
-                    <Wallet className="h-4 w-4" /> Ouvrir la caisse
+                  <button type="button" onClick={() => navigate('/cash')} className="mt-1.5 inline-flex items-center gap-1 font-bold underline">
+                    <Wallet className="h-3.5 w-3.5" /> Ouvrir la caisse
                   </button>
                 )}
               </div>
@@ -525,13 +548,13 @@ export default function POSPage() {
             type="button"
             onClick={() => { void handleCheckout(); }}
             disabled={cart.items.length === 0 || checkingOut}
-            className="btn-primary w-full text-base py-3"
+            className="btn-primary w-full py-2.5 text-sm"
           >
-            <Check className="w-5 h-5" />
+            <Check className="w-4 h-4" />
             {checkingOut ? 'Vérification…' : 'Encaisser'}
           </button>
         </div>
-      </div>
+      </aside>
 
       {showPayment && (
         <PaymentModal
@@ -707,27 +730,27 @@ function PaymentModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={() => { if (!loading) onClose(); }}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md animate-scale-in" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-800">Encaissement</h2>
-          <button onClick={onClose} disabled={loading} className="text-slate-400 hover:text-slate-600">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={() => { if (!loading) onClose(); }}>
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <h2 className="font-display text-base font-bold text-slate-900">Encaissement</h2>
+          <button type="button" onClick={onClose} disabled={loading} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-4 space-y-4">
-          <div className="bg-primary-50 rounded-lg p-3 text-center">
-            <p className="text-sm text-primary-600">Total à payer</p>
-            <p className="text-2xl font-bold text-primary-700">{formatCurrency(total, currency, decimals)}</p>
+        <div className="space-y-4 p-5">
+          <div className="rounded-xl border border-primary-200/80 bg-primary-50/70 p-3.5 text-center">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-primary-700">Total à payer</p>
+            <p className="mt-0.5 font-display text-2xl font-bold text-primary-800 tabular-nums">{formatCurrency(total, currency, decimals)}</p>
           </div>
 
           {methods.map((m, idx) => (
-            <div key={idx} className="border border-slate-200 rounded-lg p-3 space-y-2">
+            <div key={idx} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/40 p-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-slate-700">Paiement {idx + 1}</span>
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">Paiement {idx + 1}</span>
                 {methods.length > 1 && (
-                  <button onClick={() => removeMethod(idx)} className="text-slate-300 hover:text-error-600">
+                  <button type="button" onClick={() => removeMethod(idx)} aria-label="Supprimer ce mode" className="rounded p-1 text-slate-400 hover:text-error-600">
                     <X className="w-4 h-4" />
                   </button>
                 )}
@@ -743,7 +766,7 @@ function PaymentModal({
               </select>
               <div className="flex gap-2">
                 {dualCurrency && (
-                  <select value={m.currency_code} onChange={(e) => updateMethod(idx, 'currency_code', e.target.value)} className="input w-24" disabled={!validRates}>
+                  <select value={m.currency_code} onChange={(e) => updateMethod(idx, 'currency_code', e.target.value)} className="input w-24 shrink-0" disabled={!validRates}>
                     <option value="USD">USD</option><option value="CDF">CDF</option>
                   </select>
                 )}
@@ -752,7 +775,7 @@ function PaymentModal({
                   value={m.amount}
                   onChange={(e) => updateMethod(idx, 'amount', e.target.value)}
                   placeholder={`Montant ${m.currency_code}`}
-                  className="input flex-1"
+                  className="input flex-1 tabular-nums"
                 />
                 {m.payment_method === 'airtel_money' && (
                   <input
@@ -760,29 +783,41 @@ function PaymentModal({
                     value={m.reference}
                     onChange={(e) => updateMethod(idx, 'reference', e.target.value)}
                     placeholder="ID transaction"
-                    className="input flex-1"
+                    className="input flex-1 font-mono"
                   />
                 )}
               </div>
             </div>
           ))}
 
-          {error && <p className="rounded-lg border border-error-500/40 bg-error-50 p-2.5 text-sm text-error-700" role="alert">{error}</p>}
-          {dualCurrency && !validRates && <p className="text-sm text-error-600">Configure d’abord les deux taux USD/CDF dans Paramètres → Finance. Les taux doivent être positifs et le taux d’échange inférieur au taux de vente.</p>}
-          {dualCurrency && <div className="rounded-lg bg-slate-50 p-3 space-y-2"><label className="label">Monnaie à rendre (si trop-perçu)</label><select value={changeCurrency} onChange={(e) => setChangeCurrency(e.target.value as 'USD' | 'CDF')} className="input"><option value="USD">USD (dollars)</option><option value="CDF">CDF (francs congolais)</option></select><p className="text-sm text-slate-600">Monnaie à rendre estimée : {cashChange.toLocaleString('fr-FR', { maximumFractionDigits: changeCurrency === 'CDF' ? 0 : 2 })} {changeCurrency}{changeCurrency === 'USD' && methods.some((m) => m.currency_code === 'CDF') ? ` — taux d’échange ${exchangeRate.toLocaleString('fr-FR')} CDF/USD` : ''}</p></div>}
+          {error && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-sm text-red-700" role="alert">{error}</p>}
+          {dualCurrency && !validRates && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">Configure d’abord les deux taux USD/CDF dans Paramètres → Finance. Les taux doivent être positifs et le taux d’échange inférieur au taux de vente.</p>}
+          {dualCurrency && (
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <label className="label">Monnaie à rendre (si trop-perçu)</label>
+              <select value={changeCurrency} onChange={(e) => setChangeCurrency(e.target.value as 'USD' | 'CDF')} className="input">
+                <option value="USD">USD (dollars)</option>
+                <option value="CDF">CDF (francs congolais)</option>
+              </select>
+              <p className="text-xs text-slate-600 tabular-nums">
+                Monnaie à rendre estimée : <strong className="text-slate-900">{cashChange.toLocaleString('fr-FR', { maximumFractionDigits: changeCurrency === 'CDF' ? 0 : 2 })} {changeCurrency}</strong>
+                {changeCurrency === 'USD' && methods.some((m) => m.currency_code === 'CDF') ? ` — taux d’échange ${exchangeRate.toLocaleString('fr-FR')} CDF/USD` : ''}
+              </p>
+            </div>
+          )}
           {remaining > 0 && methods.length < 4 && (
-            <button onClick={addMethod} className="btn-secondary w-full">
+            <button type="button" onClick={addMethod} className="btn-secondary w-full">
               <Plus className="w-4 h-4" /> Ajouter un mode de paiement
             </button>
           )}
 
-          <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+          <div className="flex items-center justify-between border-t border-slate-200 pt-3">
             <div>
-              <p className="text-sm text-slate-500">
+              <p className="text-sm font-medium text-slate-600 tabular-nums">
                 {remaining > 0
-                  ? `Reste: ${formatCurrency(remaining, currency, decimals)}`
+                  ? `Reste : ${formatCurrency(remaining, currency, decimals)}`
                   : remaining < 0
-                  ? `Monnaie: ${formatCurrency(-remaining, currency, decimals)}`
+                  ? `Monnaie : ${formatCurrency(-remaining, currency, decimals)}`
                   : 'Tout payé'}
               </p>
             </div>
@@ -857,11 +892,11 @@ function CustomerPickerModal({
   }, [search]);
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 animate-fade-in" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md animate-scale-in" onClick={(e) => e.stopPropagation()}>
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-800">Sélectionner un client</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={onClose}>
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <h2 className="font-display text-base font-bold text-slate-900">Sélectionner un client</h2>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -875,28 +910,30 @@ function CustomerPickerModal({
             autoFocus
           />
           <button
+            type="button"
             onClick={() => onSelect(null)}
-            className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-slate-50 text-sm text-slate-600 mb-2"
+            className="mb-2 flex w-full items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
-            <User className="w-4 h-4 inline mr-2" />
+            <User className="w-4 h-4 text-slate-400" />
             Client de passage (sans compte)
           </button>
-          {results.length === 0 && <p className="px-3 py-2 text-sm text-slate-500">{search.trim() ? 'Aucun client trouvé.' : 'Aucun client enregistré.'}</p>}
-          <div className="max-h-64 overflow-y-auto">
+          {results.length === 0 && <p className="px-3 py-3 text-center text-sm text-slate-500">{search.trim() ? 'Aucun client trouvé.' : 'Aucun client enregistré.'}</p>}
+          <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
           {results.map((c) => {
             const debts = debtsByCustomer[c.id] ?? [];
             return (
               <button
+                type="button"
                 key={c.id}
                 onClick={() => onSelect(c, debts)}
-                className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-primary-50 text-sm flex items-center justify-between gap-2"
+                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm transition-colors hover:bg-primary-50/70"
               >
                 <div className="min-w-0">
-                  <p className="font-medium text-slate-800 truncate">{c.name}</p>
-                  <p className="text-xs text-slate-400">{c.phone || 'Sans numéro'}</p>
+                  <p className="truncate font-semibold text-slate-900">{c.name}</p>
+                  <p className="font-mono text-xs text-slate-500">{c.phone || 'Sans numéro'}</p>
                 </div>
                 {debts.length > 0 && (
-                  <span className="text-xs font-medium text-amber-700 shrink-0">
+                  <span className="badge-warning shrink-0 tabular-nums">
                     {debts.map((d) => formatCurrency(d.balance, d.currency_code, d.currency_code === 'CDF' ? 0 : 2)).join(' · ')}
                   </span>
                 )}

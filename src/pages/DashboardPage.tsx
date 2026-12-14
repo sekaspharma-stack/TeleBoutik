@@ -36,7 +36,16 @@ interface PaymentBreakdown {
   amount: number;
 }
 
-const COLORS = ['#0f766e', '#f59e0b', '#3b82f6', '#8b5cf6', '#ef4444', '#14b8a6'];
+const COLORS = ['#0f7d82', '#10b981', '#0284c7', '#f59e0b', '#64748b', '#8b5cf6'];
+
+const PERIOD_OPTIONS: Array<{ value: 'today' | 'yesterday' | 'week' | 'month' | 'year' | 'custom'; label: string }> = [
+  { value: 'today', label: 'Aujourd’hui' },
+  { value: 'yesterday', label: 'Hier' },
+  { value: 'week', label: '7 jours' },
+  { value: 'month', label: 'Mois' },
+  { value: 'year', label: 'Année' },
+  { value: 'custom', label: 'Personnalisé' },
+];
 
 export default function DashboardPage() {
   const { user, store } = useAuth();
@@ -184,134 +193,192 @@ export default function DashboardPage() {
   const chartDecimals = chartCurrency === 'CDF' ? 0 : 2;
 
   return (
-    <div>
-      <div className="mb-4">
-        <h1 className="text-2xl font-bold text-slate-800">Tableau de Bord</h1>
-        <p className="text-sm text-slate-500">Vue d'ensemble de la boutique</p>
-      </div>
-      <div className="card p-3 mb-4 flex flex-wrap items-end gap-2">
-        <div className="min-w-[180px] flex-1"><label className="label">Période du tableau de bord</label><select value={period} onChange={(e) => setPeriod(e.target.value as typeof period)} className="input"><option value="yesterday">Hier</option><option value="today">Aujourd’hui</option><option value="week">Hebdomadaire (7 jours)</option><option value="month">Mensuel</option><option value="year">Annuel</option><option value="custom">Période personnalisée</option></select></div>
-        {period === 'custom' && <><div><label className="label">Du</label><input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="input" /></div><div><label className="label">Au</label><input type="date" min={customStart} value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="input" /></div></>}
-      </div>
+    <div className="space-y-5">
+      <header className="page-header !mb-0">
+        <div>
+          <h1 className="page-title">Tableau de Bord</h1>
+          <p className="page-subtitle">{store.name} · Synthèse commerciale et financière</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="segmented" role="tablist" aria-label="Période du tableau de bord">
+            {PERIOD_OPTIONS.map((p) => (
+              <button
+                key={p.value}
+                type="button"
+                role="tab"
+                aria-selected={period === p.value}
+                onClick={() => setPeriod(p.value)}
+                className="segmented-btn"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+      {period === 'custom' && (
+        <div className="card p-3.5 flex flex-wrap items-end gap-3">
+          <div className="min-w-[150px]">
+            <label className="label">Date de début</label>
+            <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="input" />
+          </div>
+          <div className="min-w-[150px]">
+            <label className="label">Date de fin</label>
+            <input type="date" min={customStart} value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="input" />
+          </div>
+        </div>
+      )}
+
+      {/* Cartes financières exécutives */}
+      <div className={`grid grid-cols-1 gap-3.5 ${showMargin ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
         <MoneyCard
-          className="col-span-2"
-          title="Chiffre d'affaires de la période"
-          subtitle="Ventes terminées, par devise"
+          title="Chiffre d'affaires"
+          subtitle="Ventes terminées sur la période"
           icon={Wallet}
           usd={kpi.revenueUSD}
           cdf={kpi.revenueCDF}
-          from="#0F766E"
-          to="#2DD4BF"
+          from="#0b2d31"
+          to="#114147"
         />
         <MoneyCard
-          className="col-span-2"
           title="Encaissé"
-          subtitle="Argent réellement reçu (hors crédit)"
+          subtitle="Flux réellement reçu (hors crédit)"
           icon={Banknote}
           usd={kpi.collectedUSD}
           cdf={kpi.collectedCDF}
-          from="#1D4ED8"
-          to="#38BDF8"
+          from="#112236"
+          to="#18314d"
         />
         {showMargin && (
           <MoneyCard
-            className="col-span-2"
-            title="Marge de la période"
+            title="Marge brute"
             subtitle="Prix de vente − coût d'achat"
             icon={TrendingUp}
             usd={kpi.marginUSD}
             cdf={kpi.marginCDF}
-            from="#6D28D9"
-            to="#A78BFA"
+            from="#1c1f33"
+            to="#2a2d47"
           />
         )}
-        <KpiCard label="Tickets de la période" value={kpi.todayTickets.toString()} icon={Receipt} color="#3B82F6" />
-        <KpiCard label="Téléphones vendus" value={kpi.soldPhones.toString()} icon={ShoppingBag} color="#8B5CF6" />
-        <KpiCard label="Articles vendus" value={kpi.soldItems.toString()} icon={Package} color="#F59E0B" />
-        <KpiCard label="Crédits actifs" value={kpi.activeCredits.toString()} icon={Users} color="#F97316" />
-        <KpiCard label="Stock bas" value={kpi.lowStockCount.toString()} icon={AlertTriangle} color="#EF4444" hint={kpi.lowStockCount > 0 ? 'À réapprovisionner' : 'Tout est en ordre'} />
       </div>
 
-      <div className="flex justify-end mb-2"><label className="text-sm text-slate-500 flex items-center gap-2">Devise des graphiques <select className="input !w-auto" value={chartCurrency} onChange={(e) => setChartCurrency(e.target.value as 'USD' | 'CDF')}><option value="USD">USD</option><option value="CDF">CDF</option></select></label></div>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
-        <div className="card p-4">
-          <h3 className="font-semibold text-slate-700 text-sm mb-3">CA et marge — 30 derniers jours ({chartCurrency})</h3>
-          <ResponsiveContainer width="100%" height={250}>
+      {/* Indicateurs opérationnels */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <KpiCard label="Tickets émis" value={kpi.todayTickets.toString()} icon={Receipt} color="#0f7d82" />
+        <KpiCard label="Téléphones vendus" value={kpi.soldPhones.toString()} icon={ShoppingBag} color="#0284c7" />
+        <KpiCard label="Articles vendus" value={kpi.soldItems.toString()} icon={Package} color="#475569" />
+        <KpiCard label="Crédits actifs" value={kpi.activeCredits.toString()} icon={Users} color="#d97706" />
+        <KpiCard
+          label="Alertes stock"
+          value={kpi.lowStockCount.toString()}
+          icon={AlertTriangle}
+          color={kpi.lowStockCount > 0 ? '#dc2626' : '#059669'}
+          hint={kpi.lowStockCount > 0 ? 'À réapprovisionner' : 'Stock sain'}
+        />
+      </div>
+
+      {/* Graphiques analytiques */}
+      <div className="flex items-center justify-between pt-1">
+        <h2 className="font-display text-sm font-bold uppercase tracking-wider text-slate-500">Analytique · 30 jours & Mois</h2>
+        <div className="segmented" role="tablist" aria-label="Devise des graphiques">
+          <button type="button" role="tab" aria-selected={chartCurrency === 'USD'} onClick={() => setChartCurrency('USD')} className="segmented-btn">USD</button>
+          <button type="button" role="tab" aria-selected={chartCurrency === 'CDF'} onClick={() => setChartCurrency('CDF')} className="segmented-btn">CDF</button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="card p-4 sm:p-5">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h3 className="font-display text-sm font-bold text-slate-800">CA et marge — 30 derniers jours ({chartCurrency})</h3>
+            {showMargin && (
+              <div className="flex items-center gap-3 text-[11px] font-medium text-slate-500">
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-[#0f7d82]" />CA</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-[#10b981]" />Marge</span>
+              </div>
+            )}
+          </div>
+          <ResponsiveContainer width="100%" height={240}>
             <BarChart data={dailyRevenue}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v: unknown) => { const text = v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? ''); return text.length >= 6 ? text.slice(5) : text; }} />
-              <YAxis tick={{ fontSize: 10 }} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={(v: unknown) => { const text = v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? ''); return text.length >= 6 ? text.slice(5) : text; }} />
+              <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} width={52} />
               <Tooltip
                 formatter={(value: number) => formatCurrency(value, chartCurrency, chartDecimals)}
                 labelFormatter={(label: string) => label}
               />
-              <Bar dataKey="revenue" fill="#0f766e" radius={[4, 4, 0, 0]} />
-              {showMargin && <Bar dataKey="margin" fill="#22c55e" radius={[4, 4, 0, 0]} />}
+              <Bar dataKey="revenue" name="CA" fill="#0f7d82" radius={[4, 4, 0, 0]} />
+              {showMargin && <Bar dataKey="margin" name="Marge" fill="#10b981" radius={[4, 4, 0, 0]} />}
             </BarChart>
           </ResponsiveContainer>
         </div>
 
-        <div className="card p-4">
-          <h3 className="font-semibold text-slate-700 text-sm mb-3">Mix de paiements (mois en cours, {chartCurrency})</h3>
+        <div className="card p-4 sm:p-5">
+          <h3 className="font-display text-sm font-bold text-slate-800 mb-4">Mix de paiements (mois en cours · {chartCurrency})</h3>
           {paymentBreakdown.length > 0 ? (
-            <ResponsiveContainer width="100%" height={250}>
+            <ResponsiveContainer width="100%" height={240}>
               <PieChart>
-                <Pie data={paymentBreakdown} dataKey="amount" nameKey="method" cx="50%" cy="50%" outerRadius={80} label={(entry) => entry.method}>
+                <Pie data={paymentBreakdown} dataKey="amount" nameKey="method" cx="50%" cy="50%" innerRadius={48} outerRadius={80} paddingAngle={2} label={(entry) => entry.method}>
                   {paymentBreakdown.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                 </Pie>
                 <Tooltip formatter={(value: number) => formatCurrency(value, chartCurrency, chartDecimals)} />
               </PieChart>
             </ResponsiveContainer>
           ) : (
-            <div className="h-[250px] flex items-center justify-center text-slate-300 text-sm">Aucune donnée</div>
+            <div className="h-[240px] flex items-center justify-center text-slate-400 text-sm">Aucune donnée pour {chartCurrency}</div>
           )}
         </div>
       </div>
 
+      {/* Tableaux de synthèse */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="card p-4">
-          <h3 className="font-semibold text-slate-700 text-sm mb-3">Top 10 produits (mois, {chartCurrency})</h3>
+        <div className="card overflow-hidden">
+          <div className="border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+            <h3 className="font-display text-sm font-bold text-slate-800">Top 10 produits · {chartCurrency}</h3>
+            <span className="text-[11px] font-medium text-slate-400">Mois en cours</span>
+          </div>
           {topProducts.length > 0 ? (
-            <div className="space-y-2">
+            <div className="divide-y divide-slate-100">
               {topProducts.map((p, i) => (
-                <div key={i} className="flex items-center justify-between text-sm">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 bg-slate-100 rounded text-xs flex items-center justify-center text-slate-500">{i + 1}</span>
-                    <span className="text-slate-700 truncate">{p.name}</span>
+                <div key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-slate-100 font-mono text-[11px] font-semibold text-slate-500">{i + 1}</span>
+                    <span className="font-medium text-slate-800 truncate">{p.name}</span>
                   </div>
-                  <div className="text-right">
-                    <span className="text-xs text-slate-400">{p.qty} vendus</span>
-                    <span className="ml-2 font-medium text-slate-800">{formatCurrency(p.revenue, chartCurrency, chartDecimals)}</span>
+                  <div className="flex items-center gap-3 shrink-0 text-right">
+                    <span className="text-xs text-slate-400">{p.qty} u.</span>
+                    <span className="font-semibold text-slate-900 tabular-nums">{formatCurrency(p.revenue, chartCurrency, chartDecimals)}</span>
                   </div>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="text-slate-300 text-sm text-center py-8">Aucune donnée</p>
+            <p className="text-slate-400 text-sm text-center py-10">Aucune vente enregistrée</p>
           )}
         </div>
 
-        <div className="card p-4">
-          <h3 className="font-semibold text-slate-700 text-sm mb-3">Dernières ventes</h3>
+        <div className="card overflow-hidden">
+          <div className="border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+            <h3 className="font-display text-sm font-bold text-slate-800">Dernières ventes</h3>
+            <span className="text-[11px] font-medium text-slate-400">10 plus récentes</span>
+          </div>
           {recentSales.length > 0 ? (
-            <div className="space-y-2">
+            <div className="divide-y divide-slate-100">
               {recentSales.map((s, i) => {
                 const saleCur = s.currency_code || currency;
                 return (
-                  <div key={i} className="flex items-center justify-between text-sm border-b border-slate-50 pb-1.5">
-                    <div>
-                      <span className="font-mono text-xs text-slate-500">{s.ticket}</span>
-                      <span className="text-xs text-slate-400 ml-2">{String(s.date ?? '').slice(11, 16)}</span>
+                  <div key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-mono text-xs font-semibold text-slate-700 truncate">{s.ticket}</span>
+                      <span className="text-xs text-slate-400">{String(s.date ?? '').slice(11, 16)}</span>
                     </div>
-                    <span className="font-medium text-slate-800">{formatCurrency(s.total, saleCur, saleCur === 'CDF' ? 0 : 2)}</span>
+                    <span className="font-semibold text-slate-900 tabular-nums shrink-0">{formatCurrency(s.total, saleCur, saleCur === 'CDF' ? 0 : 2)}</span>
                   </div>
                 );
               })}
             </div>
           ) : (
-            <p className="text-slate-300 text-sm text-center py-8">Aucune vente</p>
+            <p className="text-slate-400 text-sm text-center py-10">Aucune vente enregistrée</p>
           )}
         </div>
       </div>
