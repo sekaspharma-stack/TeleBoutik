@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Search, Scan, Trash2, ShoppingCart, User, UserCheck, X, Plus, Minus, Check, Tag, Phone, Wallet, AlertCircle } from 'lucide-react';
+import { Search, Scan, Trash2, ShoppingCart, User, UserCheck, Users, X, Plus, Minus, Check, Phone, Wallet, AlertCircle, Tag, ChevronRight } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { getSharedOpenSession } from '../lib/workingSession';
@@ -43,6 +43,7 @@ export default function POSPage() {
   const saleInFlight = useRef(false);
   const [error, setError] = useState('');
   const [showCustomerPicker, setShowCustomerPicker] = useState(false);
+  const [openDiscountKeys, setOpenDiscountKeys] = useState<Record<string, boolean>>({});
   // Erreur affichée juste au-dessus du bouton Encaisser (le message du haut n'est pas visible sur téléphone).
   const [checkoutError, setCheckoutError] = useState('');
   const [checkingOut, setCheckingOut] = useState(false);
@@ -446,163 +447,326 @@ export default function POSPage() {
         </div>
       </div>
 
-      {/* Panier fixe droit */}
-      <aside className="card w-full lg:w-[23rem] xl:w-[25rem] flex flex-col overflow-hidden h-[58vh] min-h-[340px] lg:h-auto lg:max-h-full lg:min-h-0 shrink-0">
-        <div className="p-3.5 border-b border-slate-200 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
-              <ShoppingCart className="w-4 h-4 text-primary-600" />
-              <span>Panier</span>
-              <span className="badge-slate">{cart.items.length}</span>
-            </h2>
+      {/* Panier fixe droit — design épuré, hairline dividers, ergonomie tactile */}
+      <aside className="card w-full lg:w-[24.5rem] xl:w-[26.5rem] flex flex-col overflow-hidden max-h-[72vh] min-h-[380px] lg:h-auto lg:max-h-full lg:min-h-0 shrink-0">
+        {/* En-tête panier + bloc client */}
+        <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-slate-200 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShoppingCart className="w-4 h-4 shrink-0 text-primary-600" />
+              <h2 className="font-display text-sm font-bold text-slate-900 whitespace-nowrap">Panier</h2>
+              <span className="text-xs text-slate-500 whitespace-nowrap tabular-nums">
+                · {cart.items.reduce((sum, i) => sum + i.quantity, 0)} art.
+              </span>
+            </div>
             {cart.items.length > 0 && (
-              <button type="button" onClick={() => cart.clear()} className="text-xs font-semibold text-slate-400 hover:text-red-600">
+              <button
+                type="button"
+                onClick={() => { cart.clear(); setOpenDiscountKeys({}); }}
+                className="text-xs font-medium text-slate-500 hover:text-error-600 whitespace-nowrap px-2 py-1 rounded-md transition-colors"
+              >
                 Vider
               </button>
             )}
           </div>
+
           {cart.customerId ? (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2" aria-live="polite">
-              <UserCheck className="h-4 w-4 shrink-0 text-emerald-700" />
-              <button type="button" onClick={() => setShowCustomerPicker(true)} className="min-w-0 flex-1 text-left" aria-label="Changer le client">
-                <p className="truncate text-xs font-bold text-slate-900">{cart.customerName}</p>
-                <p className="flex items-center gap-1 truncate text-[11px] text-slate-500">
-                  <Phone className="h-3 w-3 shrink-0" />{cart.customerPhone || 'Sans numéro'}
-                </p>
-                {(cart.customerDebts.length > 0 || cart.customerBalance > 0) && (
-                  <p className="text-[11px] font-semibold text-amber-700">
-                    Solde dû :{' '}
-                    {cart.customerDebts.length > 0
-                      ? cart.customerDebts.map((d) => formatCurrency(d.balance, d.currency_code, d.currency_code === 'CDF' ? 0 : 2)).join(' · ')
-                      : formatCurrency(cart.customerBalance, currency, decimals)}
-                  </p>
-                )}
-              </button>
-              <button type="button" onClick={() => cart.setCustomer(null, '')} className="grid h-7 w-7 shrink-0 place-items-center rounded-md hover:bg-white/60" aria-label="Retirer le client du panier">
-                <X className="h-3.5 w-3.5 text-slate-500" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowCustomerPicker(true)}
-              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600 hover:bg-slate-100"
-            >
-              <User className="w-3.5 h-3.5 text-slate-400" />
-              <span>Client de passage · Appuyer pour associer</span>
-            </button>
-          )}
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-2">
-          {cart.items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-full text-slate-400 py-8">
-              <Tag className="w-8 h-8 mb-2 opacity-35" />
-              <p className="text-xs font-medium">Aucun article dans le panier</p>
-            </div>
-          ) : (
-            cart.items.map((item) => (
-              <div key={item.key} className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-slate-900 whitespace-normal break-words leading-snug">
-                      {item.product.brand} {item.product.model}
-                    </p>
-                    <p className="font-mono text-[11px] text-slate-500 whitespace-normal break-all mt-0.5">
-                      {item.imei1 ? `IMEI ${item.imei1}` : `SKU ${item.variant.sku || '—'}`}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => cart.removeItem(item.key)}
-                    aria-label="Retirer l'article"
-                    className="text-slate-400 hover:text-red-600 p-1"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="flex items-center justify-between gap-2 mt-2">
-                  {!item.isSerialized ? (
-                    <div className="inline-flex items-center rounded-md border border-slate-200 bg-white">
-                      <button
-                        type="button"
-                        onClick={() => cart.updateQuantity(item.key, item.quantity - 1)}
-                        className="h-7 w-7 flex items-center justify-center text-slate-500 hover:bg-slate-100"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="w-7 text-center text-xs font-bold tabular-nums">{item.quantity}</span>
-                      <button
-                        type="button"
-                        onClick={() => cart.updateQuantity(item.key, item.quantity + 1)}
-                        className="h-7 w-7 flex items-center justify-center text-slate-500 hover:bg-slate-100"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="badge-primary">Unité IMEI</span>
-                  )}
-                  <div className="text-right">
-                    {item.variant.wholesale_price > 0 && (
-                      <button type="button" onClick={() => cart.applyWholesalePrice(item.key)} className="text-[11px] font-semibold text-primary-600 hover:underline block ml-auto mb-0.5">
-                        Gros : {formatCurrency(item.variant.wholesale_price, currency, decimals)}
-                      </button>
-                    )}
-                    <div className="flex items-center justify-end gap-1">
-                      <input
-                        type="number"
-                        value={item.unitPrice}
-                        onChange={(e) => cart.updatePrice(item.key, parseFloat(e.target.value) || 0)}
-                        className="w-20 text-right text-xs font-semibold border border-slate-200 bg-white rounded-md px-1.5 py-1 tabular-nums"
-                      />
-                      <span className="text-[11px] font-medium text-slate-400">{currency}</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-slate-200/70">
-                  <span className="text-xs font-bold text-slate-900 tabular-nums">
-                    {formatCurrency(item.unitPrice * item.quantity - item.discount, currency, decimals)}
-                  </span>
-                  <input
-                    type="number"
-                    placeholder="Remise"
-                    value={item.discount || ''}
-                    onChange={(e) => cart.updateItemDiscount(item.key, parseFloat(e.target.value) || 0)}
-                    className="w-20 text-right text-[11px] border border-slate-200 bg-white rounded-md px-1.5 py-0.5 tabular-nums"
-                  />
-                </div>
+            <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5" aria-live="polite">
+              <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-emerald-600 text-xs font-bold text-white uppercase">
+                {(cart.customerName || 'CL').trim().slice(0, 2)}
               </div>
-            ))
+              <button
+                type="button"
+                onClick={() => setShowCustomerPicker(true)}
+                className="min-w-0 flex-1 text-left"
+                aria-label="Changer le client"
+              >
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-sm font-semibold text-slate-900">{cart.customerName}</p>
+                  <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                </div>
+                <p className="flex items-center gap-1.5 truncate text-xs text-slate-600 tabular-nums">
+                  <Phone className="h-3 w-3 shrink-0 text-slate-400" />
+                  <span>{cart.customerPhone || 'Sans numéro'}</span>
+                  {(cart.customerDebts.length > 0 || cart.customerBalance > 0) && (
+                    <span className="font-semibold text-amber-700">
+                      · Dû :{' '}
+                      {cart.customerDebts.length > 0
+                        ? cart.customerDebts.map((d) => formatCurrency(d.balance, d.currency_code, d.currency_code === 'CDF' ? 0 : 2)).join(' / ')
+                        : formatCurrency(cart.customerBalance, currency, decimals)}
+                    </span>
+                  )}
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => cart.setCustomer(null, '')}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-white/70 hover:text-slate-800"
+                aria-label="Retirer le client du panier"
+                title="Retirer le client"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <User className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={cart.customerName}
+                    onChange={(e) => cart.setCustomer(null, e.target.value)}
+                    placeholder="Nom du client (sur le reçu)"
+                    aria-label="Nom du client pour le reçu"
+                    maxLength={120}
+                    className="input h-10 pl-9 pr-8 text-sm"
+                  />
+                  {cart.customerName && (
+                    <button
+                      type="button"
+                      onClick={() => cart.setCustomer(null, '')}
+                      aria-label="Effacer le nom du client"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomerPicker(true)}
+                  title="Choisir un client enregistré"
+                  aria-label="Choisir un client enregistré"
+                  className="btn-secondary h-10 px-3 text-xs shrink-0"
+                >
+                  <Users className="h-4 w-4" />
+                  <span>Clients</span>
+                </button>
+              </div>
+              {cart.customerName.trim() && (
+                <p className="text-[11px] font-medium text-emerald-700 pl-0.5 truncate" aria-live="polite">
+                  Client sur le reçu : {cart.customerName.trim()}
+                </p>
+              )}
+            </div>
           )}
         </div>
 
-        <div className="shrink-0 p-3.5 border-t border-slate-200 space-y-2 bg-white">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-500">Sous-total</span>
-            <span className="font-semibold text-slate-800 tabular-nums">{formatCurrency(cart.getSubtotal(), currency, decimals)}</span>
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-500">Remise globale</span>
-            <input
-              type="number"
-              value={cart.globalDiscount || ''}
-              onChange={(e) => cart.setGlobalDiscount(parseFloat(e.target.value) || 0)}
-              placeholder="0"
-              className="w-24 text-right text-xs border border-slate-200 rounded-md px-2 py-1 tabular-nums"
-            />
-          </div>
-          {store.tax_enabled && store.tax_rate > 0 && (
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-500">TVA ({store.tax_rate}%)</span>
-              <span className="font-semibold text-slate-800 tabular-nums">
-                {formatCurrency(cart.getTotal() * store.tax_rate / 100, currency, decimals)}
-              </span>
+        {/* Liste d'articles épurée (lignes séparées par hairline, sans boîtes imbriquées) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+          {cart.items.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-full px-6 py-10 text-center">
+              <div className="mb-3 grid h-12 w-12 place-items-center rounded-xl bg-slate-100 text-slate-400">
+                <ShoppingCart className="w-5 h-5" />
+              </div>
+              <p className="font-display text-sm font-semibold text-slate-800">Panier vide</p>
+              <p className="text-xs text-slate-500 mt-1 max-w-[230px]">
+                Scannez un code-barres / IMEI ou choisissez un article dans la recherche pour démarrer la vente.
+              </p>
             </div>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {cart.items.map((item) => {
+                const lineGross = item.unitPrice * item.quantity;
+                const lineNet = lineGross - item.discount;
+                const discountOpen = Boolean(openDiscountKeys[item.key]) || item.discount > 0;
+                const wholesaleActive = item.variant.wholesale_price > 0 && Math.abs(item.unitPrice - item.variant.wholesale_price) < 0.001;
+                return (
+                  <li key={item.key} className="px-4 py-3 hover:bg-slate-50 transition-colors">
+                    {/* Ligne titre + total net + suppression */}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-semibold text-primary-700 leading-tight truncate">
+                          {item.product.brand}
+                        </p>
+                        <p className="text-sm font-semibold text-slate-900 leading-snug break-words">
+                          {item.product.model}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-500 break-all mt-0.5">
+                          {item.imei1 ? `IMEI ${item.imei1}` : `SKU ${item.variant.sku || '—'}`}
+                        </p>
+                      </div>
+                      <div className="flex items-start gap-1.5 shrink-0">
+                        <div className="text-right">
+                          <p className="font-display text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                            {formatCurrency(lineNet, currency, decimals)}
+                          </p>
+                          {item.discount > 0 && (
+                            <p className="text-[11px] text-slate-400 line-through tabular-nums whitespace-nowrap">
+                              {formatCurrency(lineGross, currency, decimals)}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            cart.removeItem(item.key);
+                            setOpenDiscountKeys((prev) => {
+                              const next = { ...prev };
+                              delete next[item.key];
+                              return next;
+                            });
+                          }}
+                          aria-label={`Retirer ${item.product.brand} ${item.product.model}`}
+                          title="Retirer du panier"
+                          className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-red-50 hover:text-error-600 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Ligne contrôles : quantité à gauche, prix unitaire à droite */}
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      {!item.isSerialized ? (
+                        <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => cart.updateQuantity(item.key, item.quantity - 1)}
+                            disabled={item.quantity <= 1}
+                            aria-label="Diminuer la quantité"
+                            className="grid h-8 w-8 place-items-center text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="w-8 text-center text-xs font-bold text-slate-900 tabular-nums">{item.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => cart.updateQuantity(item.key, item.quantity + 1)}
+                            aria-label="Augmenter la quantité"
+                            className="grid h-8 w-8 place-items-center text-slate-600 hover:bg-slate-100"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-xs font-medium text-slate-500">Qté 1 · Unique</span>
+                      )}
+
+                      <div className="flex items-center gap-1.5 ml-auto">
+                        {item.variant.wholesale_price > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              wholesaleActive
+                                ? cart.updatePrice(item.key, item.variant.sale_price)
+                                : cart.applyWholesalePrice(item.key)
+                            }
+                            className={`h-8 px-2 rounded-md border text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                              wholesaleActive
+                                ? 'border-primary-600 bg-primary-50 text-primary-700'
+                                : 'border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                            }`}
+                            title={wholesaleActive ? 'Revenir au prix détail' : `Appliquer prix de gros (${formatCurrency(item.variant.wholesale_price, currency, decimals)})`}
+                          >
+                            Gros
+                          </button>
+                        )}
+                        <div className="flex items-center h-8 rounded-lg border border-slate-200 bg-white px-2 focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-500/15">
+                          <span className="text-[11px] text-slate-400 mr-1 select-none">P.U.</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={item.unitPrice}
+                            onChange={(e) => cart.updatePrice(item.key, parseFloat(e.target.value) || 0)}
+                            aria-label={`Prix unitaire ${item.product.brand} ${item.product.model}`}
+                            className="w-20 bg-transparent text-right text-xs font-semibold text-slate-900 outline-none tabular-nums"
+                          />
+                          <span className="text-[10px] font-medium text-slate-400 ml-1 select-none">{currency}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Remise de ligne (discrète tant qu'elle n'est pas utilisée) */}
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      {!discountOpen ? (
+                        <button
+                          type="button"
+                          onClick={() => setOpenDiscountKeys((prev) => ({ ...prev, [item.key]: true }))}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-primary-700 transition-colors"
+                        >
+                          <Tag className="h-3 w-3" />
+                          <span>Ajouter une remise</span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-2 w-full justify-between">
+                          <span className="text-[11px] font-medium text-slate-500">Remise sur ligne</span>
+                          <div className="flex items-center gap-1">
+                            <div className="flex items-center h-7 rounded-md border border-slate-200 bg-white px-2 focus-within:border-primary-500">
+                              <span className="text-[11px] text-slate-400 mr-1">−</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                placeholder="0"
+                                value={item.discount || ''}
+                                onChange={(e) => cart.updateItemDiscount(item.key, parseFloat(e.target.value) || 0)}
+                                aria-label={`Remise ${item.product.brand} ${item.product.model}`}
+                                className="w-16 bg-transparent text-right text-xs font-semibold text-slate-900 outline-none tabular-nums"
+                              />
+                              <span className="text-[10px] font-medium text-slate-400 ml-1">{currency}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                cart.updateItemDiscount(item.key, 0);
+                                setOpenDiscountKeys((prev) => ({ ...prev, [item.key]: false }));
+                              }}
+                              aria-label="Retirer la remise de ligne"
+                              className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:text-slate-700"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
-          <div className="flex items-baseline justify-between pt-2 border-t border-slate-200">
-            <span className="font-display text-sm font-bold text-slate-900">Total à encaisser</span>
-            <span className="font-display text-xl font-bold text-primary-700 tabular-nums">
+        </div>
+
+        {/* Pied de panier : totaux alignés + CTA principal avec montant */}
+        <div className="shrink-0 px-4 py-3.5 border-t border-slate-200 bg-slate-50 space-y-2.5">
+          <div className="space-y-1.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Sous-total</span>
+              <span className="font-semibold text-slate-800 tabular-nums">{formatCurrency(cart.getSubtotal(), currency, decimals)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Remise globale</span>
+              <div className="flex items-center h-8 rounded-lg border border-slate-200 bg-white px-2 focus-within:border-primary-500">
+                <span className="text-[11px] text-slate-400 mr-1">−</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={cart.globalDiscount || ''}
+                  onChange={(e) => cart.setGlobalDiscount(parseFloat(e.target.value) || 0)}
+                  placeholder="0"
+                  aria-label="Remise globale"
+                  className="w-20 bg-transparent text-right text-xs font-semibold text-slate-900 outline-none tabular-nums"
+                />
+                <span className="text-[10px] font-medium text-slate-400 ml-1">{currency}</span>
+              </div>
+            </div>
+            {store.tax_enabled && store.tax_rate > 0 && (
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">TVA ({store.tax_rate}%)</span>
+                <span className="font-semibold text-slate-800 tabular-nums">
+                  {formatCurrency(cart.getTotal() * store.tax_rate / 100, currency, decimals)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-baseline justify-between pt-2.5 border-t border-slate-200">
+            <span className="font-display text-sm font-semibold text-slate-700">Total</span>
+            <span className="font-display text-2xl font-bold text-slate-900 tabular-nums">
               {formatCurrency(
                 store.tax_enabled ? cart.getTotal() * (1 + store.tax_rate / 100) : cart.getTotal(),
                 currency,
@@ -610,8 +774,9 @@ export default function POSPage() {
               )}
             </span>
           </div>
+
           {checkoutError && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700" role="alert">
+            <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700" role="alert">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="min-w-0 flex-1">
                 <p>{checkoutError}</p>
@@ -623,14 +788,22 @@ export default function POSPage() {
               </div>
             </div>
           )}
+
           <button
             type="button"
             onClick={() => { void handleCheckout(); }}
             disabled={cart.items.length === 0 || checkingOut}
-            className="btn-primary w-full py-2.5 text-sm"
+            className="btn-primary w-full min-h-[46px] text-sm font-bold"
           >
-            <Check className="w-4 h-4" />
-            {checkingOut ? 'Vérification…' : 'Encaisser'}
+            <Check className="w-4 h-4 shrink-0" />
+            <span>
+              {checkingOut
+                ? 'Vérification…'
+                : cart.items.length > 0
+                  ? `Encaisser · ${formatCurrency(store.tax_enabled ? cart.getTotal() * (1 + store.tax_rate / 100) : cart.getTotal(), currency, decimals)}`
+                  : 'Encaisser'}
+            </span>
+            {cart.items.length > 0 && !checkingOut && <ChevronRight className="w-4 h-4 ml-auto opacity-75 shrink-0" />}
           </button>
         </div>
       </aside>
@@ -708,6 +881,7 @@ export default function POSPage() {
           total={store.tax_enabled ? cart.getTotal() * (1 + store.tax_rate / 100) : cart.getTotal()}
           currency={currency}
           decimals={decimals}
+          customerLabel={cart.customerName.trim() || 'Client comptoir'}
           loading={loading}
           dualCurrency={currency === 'USD'}
         />
@@ -720,8 +894,13 @@ export default function POSPage() {
       {showCustomerPicker && (
         <CustomerPickerModal
           storeId={store.id}
+          initialName={cart.customerId ? '' : cart.customerName}
           onSelect={(c, debts) => {
             cart.setCustomer(c?.id ?? null, c?.name ?? '', c ? { phone: c.phone, balance: c.outstanding_balance, debts, creditLimit: c.credit_limit } : undefined);
+            setShowCustomerPicker(false);
+          }}
+          onSelectFreeName={(name) => {
+            cart.setCustomer(null, name.trim());
             setShowCustomerPicker(false);
           }}
           onClose={() => setShowCustomerPicker(false)}
@@ -739,6 +918,7 @@ function PaymentModal({
   total,
   currency,
   decimals,
+  customerLabel,
   loading,
   saleRate,
   exchangeRate,
@@ -750,6 +930,7 @@ function PaymentModal({
   total: number;
   currency: string;
   decimals: number;
+  customerLabel: string;
   loading: boolean;
   saleRate: number;
   exchangeRate: number;
@@ -822,6 +1003,9 @@ function PaymentModal({
           <div className="rounded-xl border border-primary-200/80 bg-primary-50/70 p-3.5 text-center">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-primary-700">Total à payer</p>
             <p className="mt-0.5 font-display text-2xl font-bold text-primary-800 tabular-nums">{formatCurrency(total, currency, decimals)}</p>
+            <p className="mt-1 text-xs font-medium text-slate-600 truncate">
+              Client : <strong className="text-slate-900">{customerLabel}</strong>
+            </p>
           </div>
 
           {methods.map((m, idx) => (
@@ -919,14 +1103,18 @@ function PaymentModal({
 
 function CustomerPickerModal({
   storeId,
+  initialName = '',
   onSelect,
+  onSelectFreeName,
   onClose,
 }: {
   storeId: string;
+  initialName?: string;
   onSelect: (customer: Customer | null, debts?: Array<{ currency_code: string; balance: number }>) => void;
+  onSelectFreeName: (name: string) => void;
   onClose: () => void;
 }) {
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialName);
   const [results, setResults] = useState<Customer[]>([]);
   const [debtsByCustomer, setDebtsByCustomer] = useState<Record<string, Array<{ currency_code: string; balance: number }>>>({});
 
@@ -994,9 +1182,19 @@ function CustomerPickerModal({
             className="mb-2 flex w-full items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             <User className="w-4 h-4 text-slate-400" />
-            Client de passage (sans compte)
+            Client de passage (sans nom)
           </button>
-          {results.length === 0 && <p className="px-3 py-3 text-center text-sm text-slate-500">{search.trim() ? 'Aucun client trouvé.' : 'Aucun client enregistré.'}</p>}
+          {search.trim().length >= 2 && (
+            <button
+              type="button"
+              onClick={() => onSelectFreeName(search.trim())}
+              className="mb-2 flex w-full items-center gap-2 rounded-xl border border-primary-200 bg-primary-50/70 px-3 py-2.5 text-left text-sm font-semibold text-primary-800 hover:bg-primary-100"
+            >
+              <UserCheck className="w-4 h-4 shrink-0 text-primary-700" />
+              <span className="truncate">Utiliser « {search.trim()} » sur le reçu</span>
+            </button>
+          )}
+          {results.length === 0 && <p className="px-3 py-3 text-center text-sm text-slate-500">{search.trim() ? 'Aucun client enregistré correspondant.' : 'Aucun client enregistré.'}</p>}
           <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
           {results.map((c) => {
             const debts = debtsByCustomer[c.id] ?? [];

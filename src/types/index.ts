@@ -112,6 +112,7 @@ export interface Sale {
   store_id: string;
   user_id: string;
   customer_id: string | null;
+  customer_name?: string;
   subtotal: number;
   discount: number;
   tax_amount: number;

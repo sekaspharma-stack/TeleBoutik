@@ -330,10 +330,16 @@ async function completeSaleInTransaction(
 
   const totalCost = round2(input.items.reduce((sum, i) => sum + i.unit_cost * i.quantity, 0));
 
+  let resolvedCustomerName = (input.customer_name ?? '').trim();
+  if (!resolvedCustomerName && input.customer_id) {
+    const cust = await queryOne<{ name: string }>('SELECT name FROM customers WHERE id = $1', [input.customer_id]);
+    resolvedCustomerName = (cust?.name ?? '').trim();
+  }
+
   await execute(
-    `INSERT INTO sales (id, ticket_number, store_id, user_id, customer_id, subtotal, discount, tax_amount, total, total_cost, status, sale_date, notes, currency_code, exchange_rate, exchange_rate_buy, change_currency, change_amount, receipt_ref, receipt_hash)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'completed', $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
-    [saleId, ticketNumber, store.id, user.id, input.customer_id, priced.subtotal, globalDiscount, priced.taxAmount, priced.total, totalCost, saleDate, input.notes ?? null, saleCurrency, input.exchange_rate ?? 1, input.exchange_rate_buy ?? 1, changeCurrency, input.change_amount ?? 0, seal.ref, seal.hash]
+    `INSERT INTO sales (id, ticket_number, store_id, user_id, customer_id, customer_name, subtotal, discount, tax_amount, total, total_cost, status, sale_date, notes, currency_code, exchange_rate, exchange_rate_buy, change_currency, change_amount, receipt_ref, receipt_hash)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'completed', $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+    [saleId, ticketNumber, store.id, user.id, input.customer_id, resolvedCustomerName, priced.subtotal, globalDiscount, priced.taxAmount, priced.total, totalCost, saleDate, input.notes ?? null, saleCurrency, input.exchange_rate ?? 1, input.exchange_rate_buy ?? 1, changeCurrency, input.change_amount ?? 0, seal.ref, seal.hash]
   );
 
   for (const [lineIdx, item] of input.items.entries()) {
@@ -433,6 +439,7 @@ async function completeSaleInTransaction(
     store_id: store.id,
     user_id: user.id,
     customer_id: input.customer_id,
+    customer_name: resolvedCustomerName,
     subtotal: priced.subtotal,
     discount: globalDiscount,
     tax_amount: priced.taxAmount,

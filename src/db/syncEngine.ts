@@ -47,6 +47,7 @@ async function upsertSale(recordId: string, data: Sale): Promise<void> {
     store_id: data.store_id,
     user_id: data.user_id,
     customer_id: data.customer_id ?? null,
+    customer_name: data.customer_name ?? '',
     subtotal: data.subtotal,
     discount: data.discount,
     tax_amount: data.tax_amount,

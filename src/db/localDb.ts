@@ -594,6 +594,7 @@ async function openDb(): Promise<PGlite> {
     -- Référence de reçu vérifiable + empreinte d'intégrité
     ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_ref TEXT NOT NULL DEFAULT '';
     ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_hash TEXT NOT NULL DEFAULT '';
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_name TEXT NOT NULL DEFAULT '';
     CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_receipt_ref ON sales(receipt_ref) WHERE receipt_ref <> '';
     CREATE INDEX IF NOT EXISTS idx_sale_lines_imei ON sale_lines(imei_unit_id);
     CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock_movements(imei_unit_id);

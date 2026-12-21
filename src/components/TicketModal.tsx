@@ -76,7 +76,11 @@ export default function TicketModal({ saleId, onClose, mode = 'success' }: { sal
         setLines(loadedLines);
         setPayments(loadedPayments);
         setSellerName(seller?.name ?? '');
-        setCustomerName(loaded.customer_id ? (customer?.name ?? 'Client enregistré') : 'Client comptoir');
+        setCustomerName(
+          customer?.name?.trim() ||
+          loaded.customer_name?.trim() ||
+          (loaded.customer_id ? 'Client enregistré' : 'Client comptoir')
+        );
         setIntegrity(check.status);
         setSale(loaded);
         setReady(true);

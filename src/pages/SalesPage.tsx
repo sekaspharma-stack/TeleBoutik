@@ -23,13 +23,16 @@ export default function SalesPage() {
 
   const loadSales = useCallback(async () => {
     if (!store) return;
-    let sql = `SELECT * FROM sales WHERE store_id = $1`;
+    let sql = `SELECT s.*, COALESCE(NULLIF(s.customer_name, ''), c.name, '') AS customer_name
+               FROM sales s
+               LEFT JOIN customers c ON c.id = s.customer_id
+               WHERE s.store_id = $1`;
     const params: unknown[] = [store.id];
     if (filter !== 'all') {
-      sql += ` AND status = $2`;
+      sql += ` AND s.status = $2`;
       params.push(filter);
     }
-    sql += ` ORDER BY sale_date DESC LIMIT 200`;
+    sql += ` ORDER BY s.sale_date DESC LIMIT 200`;
     setSales(await query<Sale>(sql, params));
   }, [store, filter]);
 
@@ -43,8 +46,13 @@ export default function SalesPage() {
 
   const filtered = sales.filter((s) => {
     if (!search) return true;
-    const needle = search.toLowerCase().replace(/\s/g, '');
-    return s.ticket_number.toLowerCase().includes(needle) || (s.receipt_ref ?? '').toLowerCase().includes(needle);
+    const rawNeedle = search.toLowerCase();
+    const compactNeedle = rawNeedle.replace(/\s/g, '');
+    return (
+      s.ticket_number.toLowerCase().includes(compactNeedle) ||
+      (s.receipt_ref ?? '').toLowerCase().includes(compactNeedle) ||
+      (s.customer_name ?? '').toLowerCase().includes(rawNeedle)
+    );
   });
 
   const todaySales = sales.filter((s) => s.status === 'completed' && formatDate(s.sale_date, 'yyyy-MM-dd') === todayStr());
@@ -95,7 +103,7 @@ export default function SalesPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filtrer par n° ticket ou référence…"
+            placeholder="Filtrer par ticket, référence ou client…"
             className="input pl-9"
           />
         </div>
@@ -122,7 +130,11 @@ export default function SalesPage() {
           <tbody>
             {filtered.map((sale) => (
               <tr key={sale.id}>
-                <td className="px-4 py-2.5 font-mono text-xs font-medium text-slate-800">{sale.ticket_number}{sale.receipt_ref && <span className="block text-[10px] font-normal text-slate-400">{sale.receipt_ref}</span>}</td>
+                <td className="px-4 py-2.5 font-mono text-xs font-medium text-slate-800">
+                  {sale.ticket_number}
+                  {sale.customer_name && <span className="block font-sans text-xs font-medium text-slate-600">{sale.customer_name}</span>}
+                  {sale.receipt_ref && <span className="block text-[10px] font-normal text-slate-400">{sale.receipt_ref}</span>}
+                </td>
                 <td className="px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(sale.sale_date)}</td>
                 <td className="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">
                   {formatCurrency(sale.total, sale.currency_code || currency, (sale.currency_code || currency) === 'CDF' ? 0 : 2)}
@@ -235,14 +247,28 @@ function SaleDetailModal({ saleId, onClose }: { saleId: string; onClose: () => v
   const [sale, setSale] = useState<Sale | null>(null);
   const [lines, setLines] = useState<SaleLine[]>([]);
   const [payments, setPayments] = useState<SalePayment[]>([]);
+  const [customerLabel, setCustomerLabel] = useState('Client comptoir');
 
   useEffect(() => {
+    let alive = true;
     (async () => {
       const s = await import('../db/saleService');
-      setSale(await s.getSaleById(saleId));
+      const localDb = await import('../db/localDb');
+      const loaded = await s.getSaleById(saleId);
+      if (!alive) return;
+      setSale(loaded);
       setLines(await s.getSaleLines(saleId));
       setPayments(await s.getSalePayments(saleId));
+      if (loaded) {
+        let name = (loaded.customer_name ?? '').trim();
+        if (!name && loaded.customer_id) {
+          const cust = await localDb.queryOne<{ name: string }>('SELECT name FROM customers WHERE id = $1', [loaded.customer_id]);
+          name = (cust?.name ?? '').trim();
+        }
+        if (alive) setCustomerLabel(name || (loaded.customer_id ? 'Client enregistré' : 'Client comptoir'));
+      }
     })();
+    return () => { alive = false; };
   }, [saleId]);
 
   if (!sale || !store) return null;
@@ -262,7 +288,10 @@ function SaleDetailModal({ saleId, onClose }: { saleId: string; onClose: () => v
           </button>
         </div>
         <div className="space-y-4 p-5">
-          <div className="text-xs font-medium text-slate-500 tabular-nums">{formatDateTime(sale.sale_date)}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span className="tabular-nums">{formatDateTime(sale.sale_date)}</span>
+            <span className="font-semibold text-slate-800">Client : {customerLabel}</span>
+          </div>
           <table className="w-full text-sm">
             <thead>
               <tr><th className="pb-2 text-left">Produit</th><th className="pb-2 text-right">Qté</th><th className="pb-2 text-right">Prix</th><th className="pb-2 text-right">Total</th></tr>
