@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { X, Printer, Receipt as ReceiptIcon, FileText } from 'lucide-react';
+import { X, Printer, Receipt as ReceiptIcon, FileText, Download, MessageCircle, Image as ImageIcon } from 'lucide-react';
 import { queryOne } from '../db/localDb';
 import { useAuth } from '../context/AuthContext';
 import { toReceiptData, type ServiceReceiptInput } from '../lib/serviceReceipt';
-import { canShareReceiptNative, isAndroidBrowser, printReceiptA4Half, printReceiptHtml, printThermalReceipt, printViaRawBt, shareReceiptNative } from '../lib/receiptPrinter';
+import { buildFullA4PdfBlob, buildReceiptImageBlob, downloadBlob, shareReceiptFile } from '../lib/receiptExport';
+import { isAndroidBrowser, printReceiptA4, printReceiptHtml, printThermalReceipt, printViaRawBt } from '../lib/receiptPrinter';
 
 /**
  * Reçu d'un service (Unités & Megas, Airtel Money, cartes SIM).
- * Mêmes modes d'impression que le ticket de caisse : thermique Bluetooth, impression système / PDF,
- * partage natif — plus la facture sur une moitié de feuille A4. Aucune écriture en base.
+ * Mêmes modes d'impression que le ticket de caisse : thermique Bluetooth, impression A4 plein format,
+ * PDF A4 non modifiable et partage WhatsApp en fichier (PDF ou Photo). Aucune écriture en base.
  */
 export default function ServiceReceiptModal({ input, onClose }: { input: ServiceReceiptInput; onClose: () => void }) {
   const { store } = useAuth();
@@ -39,12 +40,13 @@ export default function ServiceReceiptModal({ input, onClose }: { input: Service
   if (!store || !data || !ready) return null;
   const widthMm = Number(store.ticket_width) || 58;
 
-  const run = async (method: 'thermal' | 'rawbt' | 'a4' | 'system' | 'share') => {
+  const run = async (method: 'thermal' | 'rawbt' | 'a4' | 'pdf_download' | 'system' | 'wa_pdf' | 'wa_photo') => {
     if (lock.current) return; // verrou synchrone contre le double-clic
     lock.current = true; setPrinting(true); setMessage('');
     try {
       const el = document.getElementById('service-ticket-print');
       if (!el) throw new Error('Le contenu du reçu est introuvable.');
+      const exportOptions = { cancelled: Boolean(input.cancelled) };
       if (method === 'thermal') {
         const r = await printThermalReceipt(el, widthMm, data, { compatMode });
         setMessage(`Commande envoyée${r.deviceName ? ` à « ${r.deviceName} »` : ' à l’imprimante'}. Vérifie la sortie papier.`);
@@ -52,11 +54,32 @@ export default function ServiceReceiptModal({ input, onClose }: { input: Service
         await printViaRawBt(el, widthMm, data, { compatMode });
         setMessage('Reçu transmis à l’application RawBT. Vérifie que RawBT est installé et connecté à ton imprimante Bluetooth.');
       } else if (method === 'a4') {
-        await printReceiptA4Half(data, logo);
-        setMessage('Boîte d’impression ouverte : choisis le format A4. La facture occupe la moitié haute de la feuille. L’opération reste enregistrée.');
-      } else if (method === 'share') {
-        const r = await shareReceiptNative(el, input.ticket, data);
-        setMessage(r === 'cancelled' ? 'Partage annulé.' : r === 'unsupported' ? 'Le partage natif n’est pas pris en charge ici.' : 'Feuille de partage native ouverte.');
+        await printReceiptA4(data, logo);
+        setMessage('Aperçu A4 pleine page ouvert : choisis le format A4 (Enregistrer en PDF ou Imprimer). L’opération reste enregistrée.');
+      } else if (method === 'pdf_download') {
+        const { blob, filename } = await buildFullA4PdfBlob(data, logo, exportOptions);
+        downloadBlob(blob, filename);
+        setMessage('PDF A4 non modifiable téléchargé (pleine page).');
+      } else if (method === 'wa_pdf') {
+        const { blob, filename } = await buildFullA4PdfBlob(data, logo, exportOptions);
+        const r = await shareReceiptFile(blob, filename, `Reçu ${input.ticket}`);
+        setMessage(
+          r === 'shared'
+            ? 'Feuille de partage ouverte : choisis WhatsApp pour envoyer le PDF non modifiable.'
+            : r === 'cancelled'
+              ? 'Partage annulé.'
+              : 'PDF A4 non modifiable téléchargé : ouvre WhatsApp et joins ce fichier.'
+        );
+      } else if (method === 'wa_photo') {
+        const { blob, filename } = await buildReceiptImageBlob(data, logo, exportOptions);
+        const r = await shareReceiptFile(blob, filename, `Reçu ${input.ticket}`);
+        setMessage(
+          r === 'shared'
+            ? 'Feuille de partage ouverte : choisis WhatsApp pour envoyer la photo du reçu.'
+            : r === 'cancelled'
+              ? 'Partage annulé.'
+              : 'Image PNG non modifiable téléchargée : ouvre WhatsApp et joins cette photo.'
+        );
       } else {
         await printReceiptHtml(el, input.ticket, widthMm);
         setMessage('Boîte d’impression ouverte. L’opération reste enregistrée.');
@@ -139,10 +162,12 @@ export default function ServiceReceiptModal({ input, onClose }: { input: Service
         {message && <div className="mx-4 mb-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700" role="status">{message}</div>}
         <div className="sticky bottom-0 flex flex-wrap gap-2 border-t border-slate-200 bg-white px-4 py-3">
           <button type="button" onClick={() => void run('thermal')} disabled={printing} className="btn-primary btn-sm flex-1 disabled:opacity-60"><Printer className="h-3.5 w-3.5" />{printing ? 'Envoi…' : 'Thermique Bluetooth'}</button>
-          {isAndroidBrowser() && <button type="button" onClick={() => void run('rawbt')} disabled={printing} className="btn-secondary btn-sm flex-1 disabled:opacity-60" title="Envoyer le ticket ESC/POS via l’application Android RawBT (imprimantes Bluetooth classiques SPP)"><Printer className="h-3.5 w-3.5" />Via RawBT (Android)</button>}
-          <button type="button" onClick={() => void run('a4')} disabled={printing} className="btn-primary btn-sm flex-1 disabled:opacity-60" title="Imprimer la facture sur la moitié d’une feuille A4"><FileText className="h-3.5 w-3.5" />Facture ½ A4</button>
-          <button type="button" onClick={() => void run('system')} disabled={printing} className="btn-secondary btn-sm flex-1 disabled:opacity-60"><Printer className="h-3.5 w-3.5" />Impression système / PDF</button>
-          {canShareReceiptNative() && <button type="button" onClick={() => void run('share')} disabled={printing} className="btn-secondary btn-sm flex-1 disabled:opacity-60"><ReceiptIcon className="h-3.5 w-3.5" />Partager le reçu</button>}
+          {isAndroidBrowser() && <button type="button" onClick={() => void run('rawbt')} disabled={printing} className="btn-secondary btn-sm flex-1 disabled:opacity-60" title="Envoyer le ticket ESC/POS via l’application Android RawBT (imprimantes Bluetooth classiques SPP)"><Printer className="h-3.5 w-3.5" />Via RawBT</button>}
+          <button type="button" onClick={() => void run('a4')} disabled={printing} className="btn-primary btn-sm flex-1 disabled:opacity-60" title="Imprimer la facture en plein format A4"><FileText className="h-3.5 w-3.5" />Facture A4</button>
+          <button type="button" onClick={() => void run('pdf_download')} disabled={printing} className="btn-secondary btn-sm flex-1 disabled:opacity-60" title="Télécharger la facture PDF A4 non modifiable"><Download className="h-3.5 w-3.5" />PDF A4</button>
+          <button type="button" onClick={() => void run('system')} disabled={printing} className="btn-secondary btn-sm flex-1 disabled:opacity-60"><Printer className="h-3.5 w-3.5" />Imprimer ticket</button>
+          <button type="button" onClick={() => void run('wa_pdf')} disabled={printing} className="btn-secondary btn-sm flex-1 disabled:opacity-60" title="Partager le reçu en PDF A4 non modifiable via WhatsApp"><MessageCircle className="h-3.5 w-3.5" />WhatsApp PDF</button>
+          <button type="button" onClick={() => void run('wa_photo')} disabled={printing} className="btn-secondary btn-sm flex-1 disabled:opacity-60" title="Partager le reçu en image PNG non modifiable via WhatsApp"><ImageIcon className="h-3.5 w-3.5" />WhatsApp Photo</button>
           <button type="button" onClick={onClose} className="btn-secondary btn-sm">Fermer</button>
         </div>
       </div>

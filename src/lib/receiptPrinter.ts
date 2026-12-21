@@ -559,64 +559,150 @@ function waitForPrint(win: Window): Promise<void> {
   });
 }
 /**
- * Facture sur une MOITIÉ de feuille A4 (210 × 148,5 mm, en haut de la page).
- * Même contenu et même ordre que le reçu thermique (boutique, ticket, client, lignes, total, paiements,
- * avertissement, remerciement), mais mis en page en largeur. Un trait pointillé marque la découpe.
- * Générée uniquement à partir de ReceiptData : aucune écriture en base, aucun doublon de vente possible.
+ * Facture plein format A4 (210 × 297 mm).
+ * Remplit toute la page A4 proprement avec en-tête, métadonnées en deux colonnes, tableau complet,
+ * bloc de totaux et signatures ancrés en bas de page.
  */
-export function printReceiptA4Half(data: ReceiptData, logoDataUrl?: string): Promise<void> {
+export function printReceiptA4(data: ReceiptData, logoDataUrl?: string): Promise<void> {
   const e = escapeHtml;
   const logo = logoDataUrl && logoDataUrl.startsWith('data:image/') ? logoDataUrl : '';
-  const rows = data.lines.map((l) => `<tr><td class="name"><b>${e(l.name)}</b>${l.imei ? `<div class="sub">IMEI : ${e(l.imei)}</div>` : ''}</td><td class="c">${e(l.qty)}</td><td class="r">${e(l.unit)}</td><td class="r"><b>${e(l.total)}</b></td></tr>`).join('');
-  const info = [
-    ['Ticket', data.ticket, true], ['Réf.', data.ref, false], ['Date', data.date, false],
-    ['Vendeur', data.seller || '—', false], ['Client', data.customer, true],
+  const rows = data.lines
+    .map(
+      (l, i) =>
+        `<tr class="${i % 2 === 1 ? 'alt' : ''}"><td class="name"><b>${e(l.name)}</b>${
+          l.imei ? `<div class="sub">IMEI : ${e(l.imei)}</div>` : ''
+        }</td><td class="c">${e(l.qty)}</td><td class="r">${e(l.unit)}</td><td class="r"><b>${e(l.total)}</b></td></tr>`
+    )
+    .join('');
+
+  const metaRows = [
+    ['Ticket', data.ticket, true],
+    ['Référence', data.ref, true],
+    ['Date', data.date, false],
+    ['Vendeur', data.seller || '—', false],
     ...((data.details ?? []).map((x) => [x.label, x.value, false] as const)),
-  ].filter((x) => x[1]).map((x) => `<div class="kv"><span>${e(String(x[0]))} :</span>${x[2] ? `<b>${e(String(x[1]))}</b>` : `<span>${e(String(x[1]))}</span>`}</div>`).join('');
-  const pays = data.payments.map((p) => `<div class="kv"><span>${e(p.label)} :</span><span>${e(p.amount)}</span></div>`).join('');
-  const extraTotals = `${data.discount ? `<div class="kv"><span>Remise :</span><span>-${e(data.discount)}</span></div>` : ''}${data.tax ? `<div class="kv"><span>${e(data.taxLabel || 'TVA :')}</span><span>${e(data.tax)}</span></div>` : ''}`;
+  ]
+    .filter((x) => x[1])
+    .map(
+      (x) =>
+        `<div class="kv"><span>${e(String(x[0]))} :</span><span class="${x[2] ? 'mono bold' : 'bold'}">${e(String(x[1]))}</span></div>`
+    )
+    .join('');
+
+  const pays = data.payments
+    .map((p) => `<div class="kv"><span>${e(p.label)} :</span><b>${e(p.amount)}</b></div>`)
+    .join('');
+  const extraTotals = `${
+    data.discount ? `<div class="kv disc"><span>Remise :</span><b>-${e(data.discount)}</b></div>` : ''
+  }${
+    data.tax ? `<div class="kv"><span>${e(data.taxLabel || 'TVA :')}</span><b>${e(data.tax)}</b></div>` : ''
+  }`;
+
   const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Facture ${e(data.ticket)}</title><style>
     @page{size:A4 portrait;margin:0}
     *{box-sizing:border-box}
-    html,body{margin:0;padding:0;background:#fff;color:#000}
-    body{font-family:'Courier New',Courier,monospace;font-size:10pt;line-height:1.3;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    .sheet{width:210mm;min-height:148.5mm;padding:8mm 12mm 6mm;border-bottom:1px dashed #666;position:relative}
-    .head{display:flex;align-items:center;justify-content:space-between;gap:10mm;border-bottom:2px solid #000;padding-bottom:3mm}
+    html,body{margin:0;padding:0;background:#fff;color:#0f172a;height:100%}
+    body{font-family:Manrope,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:10.5pt;line-height:1.4;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .topbar{height:4mm;background:#0b6b68;width:100%}
+    .sheet{width:210mm;min-height:293mm;padding:12mm 14mm 12mm;display:flex;flex-direction:column;justify-content:space-between;background:#fff}
+    .head{display:flex;align-items:flex-start;justify-content:space-between;gap:10mm;border-bottom:1.5px solid #0b6b68;padding-bottom:5mm}
     .brand{display:flex;align-items:center;gap:5mm}
-    .brand img{max-height:18mm;max-width:45mm;object-fit:contain}
-    .store{font-weight:700;font-size:15pt}
-    .small{font-size:9pt;color:#222}
-    .doc{text-align:right}
-    .doc .t{font-weight:700;font-size:15pt;letter-spacing:1px}
-    .cols{display:flex;gap:10mm;margin:3mm 0}
-    .cols>div{flex:1}
-    .kv{display:flex;justify-content:space-between;gap:4mm;padding:.4mm 0;overflow-wrap:anywhere}
-    table{width:100%;border-collapse:collapse;margin-top:1mm}
-    th{font-weight:400;text-align:left;border-top:1px dashed #000;border-bottom:1px solid #000;padding:1.2mm 0}
-    td{padding:1.6mm 0;vertical-align:top;border-bottom:1px dotted #999}
+    .brand img{max-height:20mm;max-width:48mm;object-fit:contain}
+    .store{font-weight:800;font-size:18pt;color:#0f172a;line-height:1.15}
+    .small{font-size:9.5pt;color:#475569;margin-top:1mm}
+    .doc{text-align:right;white-space:nowrap}
+    .doc .t{font-weight:800;font-size:20pt;letter-spacing:.6px;color:#0b6b68;line-height:1.1}
+    .doc .num{font-family:'Courier New',monospace;font-weight:700;font-size:10.5pt;margin-top:1.5mm;color:#0f172a}
+    .doc .dt{font-size:9pt;color:#475569;margin-top:1mm}
+    .meta{display:grid;grid-template-columns:1.35fr 1fr;gap:6mm;margin-top:6mm}
+    .card-left{background:#f8fafc;border:1px solid #cbd5e1;border-radius:3mm;padding:4mm 5mm}
+    .card-right{background:#f0fdfa;border:1px solid #99f6e4;border-radius:3mm;padding:4mm 5mm}
+    .card-right .lbl{font-size:8.5pt;font-weight:700;color:#0f766e;letter-spacing:.6px;text-transform:uppercase;margin-bottom:2mm}
+    .card-right .cname{font-size:12.5pt;font-weight:800;color:#0f172a;overflow-wrap:anywhere}
+    .kv{display:flex;justify-content:space-between;gap:4mm;padding:1mm 0;overflow-wrap:anywhere;font-size:9.5pt}
+    .kv>span:first-child{color:#64748b}
+    .bold{font-weight:700;color:#0f172a}
+    .mono{font-family:'Courier New',monospace}
+    .disc{color:#b91c1c}
+    .disc>span:first-child,.disc b{color:#b91c1c}
+    .table-wrap{flex:1;margin-top:6mm;display:flex;flex-direction:column;border-bottom:1px solid #e2e8f0;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0;border-radius:2.5mm;overflow:hidden}
+    table{width:100%;border-collapse:collapse}
+    th{background:#0f172a;color:#fff;font-weight:700;font-size:9pt;letter-spacing:.4px;text-align:left;padding:3mm 3.5mm}
+    td{padding:3.2mm 3.5mm;vertical-align:top;border-bottom:1px solid #e2e8f0;font-size:10pt}
+    tr.alt td{background:#f8fafc}
     tr{page-break-inside:avoid}
-    .c{text-align:center;width:16mm}.r{text-align:right;width:34mm;white-space:nowrap}
+    .c{text-align:center;width:18mm}.r{text-align:right;width:36mm;white-space:nowrap}
     th.c{text-align:center}th.r{text-align:right}
-    .sub{font-size:9pt;color:#222;overflow-wrap:anywhere}
-    .bottom{display:flex;gap:10mm;margin-top:3mm;align-items:flex-start;page-break-inside:avoid}
-    .bottom>div{flex:1}
-    .total{display:flex;justify-content:space-between;gap:4mm;background:#000;color:#fff;font-weight:700;font-size:13pt;padding:2mm 3mm;margin:1mm 0}
-    .warn{border:2px solid #000;text-align:center;font-size:8.5pt;padding:2mm 3mm;text-transform:uppercase}
-    .foot{text-align:center;font-weight:700;font-size:11pt;margin-top:3mm}
-  </style></head><body><div class="sheet">
-    <div class="head">
-      <div class="brand">${logo ? `<img src="${logo}" alt="">` : ''}<div>${logo ? '' : `<div class="store">${e(data.storeName)}</div>`}${data.rccm ? `<div><b>RCCM : ${e(data.rccm)}</b></div>` : ''}${data.phone ? `<div class="small">Tél : ${e(data.phone)}</div>` : ''}</div></div>
-      <div class="doc"><div class="t">${e(data.title || 'FACTURE')}</div></div>
+    .sub{font-size:8.5pt;font-family:'Courier New',monospace;color:#475569;margin-top:1mm;overflow-wrap:anywhere}
+    .bottom-section{margin-top:6mm;page-break-inside:avoid}
+    .summary-grid{display:grid;grid-template-columns:1fr 1fr;gap:8mm;align-items:start}
+    .warn{border:1.5px solid #0f172a;background:#f8fafc;border-radius:2.5mm;text-align:center;font-size:8.5pt;font-weight:700;padding:5mm 4mm;text-transform:uppercase;line-height:1.45}
+    .total{display:flex;justify-content:space-between;align-items:center;gap:4mm;background:#0f172a;color:#fff;font-weight:800;font-size:14pt;padding:3.2mm 4mm;border-radius:2.5mm;margin:2mm 0}
+    .change{color:#0b6b68}
+    .change>span:first-child,.change b{color:#0b6b68;font-weight:800}
+    .sigs{display:grid;grid-template-columns:1fr 1fr;gap:16mm;margin-top:14mm;padding-bottom:6mm}
+    .sig{border-top:1px dashed #94a3b8;padding-top:2mm;text-align:center;font-size:8.5pt;color:#64748b;font-weight:600}
+    .foot{border-top:1px solid #cbd5e1;padding-top:3.5mm;text-align:center}
+    .foot .thanks{font-weight:800;font-size:11.5pt;color:#0b6b68}
+    .foot .ref{font-family:'Courier New',monospace;font-size:8pt;color:#94a3b8;margin-top:1mm}
+  </style></head><body>
+    <div class="topbar"></div>
+    <div class="sheet">
+      <div>
+        <div class="head">
+          <div class="brand">
+            ${logo ? `<img src="${logo}" alt="">` : ''}
+            <div>
+              <div class="store">${e(data.storeName)}</div>
+              ${data.rccm ? `<div class="small"><b>RCCM : ${e(data.rccm)}</b></div>` : ''}
+              ${data.phone ? `<div class="small">Tél : ${e(data.phone)}</div>` : ''}
+            </div>
+          </div>
+          <div class="doc">
+            <div class="t">${e((data.title || 'FACTURE').toUpperCase())}</div>
+            <div class="num">N° ${e(data.ticket)}</div>
+            <div class="dt">${e(data.date)}</div>
+          </div>
+        </div>
+        <div class="meta">
+          <div class="card-left">${metaRows}</div>
+          <div class="card-right"><div class="lbl">Client</div><div class="cname">${e(data.customer || 'Client comptoir')}</div></div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>DÉSIGNATION / LIBELLÉ</th><th class="c">QTÉ</th><th class="r">P.U.</th><th class="r">TOTAL</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div class="bottom-section">
+        <div class="summary-grid">
+          <div class="warn">${e(data.warning)}</div>
+          <div>
+            <div class="kv"><span>Sous-total :</span><b>${e(data.subtotal)}</b></div>
+            ${extraTotals}
+            <div class="total"><span>TOTAL</span><span>${e(data.total)}</span></div>
+            ${pays}
+            ${data.change ? `<div class="kv change"><span>Monnaie rendue :</span><b>= ${e(data.change)}</b></div>` : ''}
+          </div>
+        </div>
+        <div class="sigs">
+          <div class="sig">Signature &amp; cachet du magasin</div>
+          <div class="sig">Signature du client</div>
+        </div>
+        <div class="foot">
+          <div class="thanks">${e(data.footer)}</div>
+          <div class="ref">${data.ref ? `Document officiel · Réf. ${e(data.ref)}` : `Document officiel · Ticket ${e(data.ticket)}`}</div>
+        </div>
+      </div>
     </div>
-    <div class="cols"><div>${info}</div></div>
-    <table><thead><tr><th>LIBELLÉ</th><th class="c">QTÉ</th><th class="r">P.U.</th><th class="r">TOTAL</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="bottom">
-      <div><div class="warn">${e(data.warning)}</div></div>
-      <div><div class="kv"><span>Sous-total :</span><b>${e(data.subtotal)}</b></div>${extraTotals}<div class="total"><span>TOTAL :</span><span>${e(data.total)}</span></div>${pays}${data.change ? `<div class="kv"><b>Rendu :</b><b>= ${e(data.change)}</b></div>` : ''}</div>
-    </div>
-    <div class="foot">${e(data.footer)}</div>
-  </div></body></html>`;
-  return printHtmlDocument(html, 'popup,width=900,height=800');
+  </body></html>`;
+  return printHtmlDocument(html, 'popup,width=900,height=1100');
+}
+
+/** Compatibilité : redirige vers la facture plein format A4. */
+export function printReceiptA4Half(data: ReceiptData, logoDataUrl?: string): Promise<void> {
+  return printReceiptA4(data, logoDataUrl);
 }
 
 function assertBridgeSuccess(response: unknown): void {

@@ -7,7 +7,7 @@ import { query, queryOne } from '../db/localDb';
 import { completeSale, cancelSale } from '../db/saleService';
 import { approveSensitiveAction } from '../db/operations';
 import { addAuditLog, addSyncOp } from '../db/audit';
-import { extractImeiDigits, findExistingImei } from '../db/imeiLookup';
+import { findExistingImei, findSoldSaleForImei } from '../db/imeiLookup';
 import { generateId, now, execute } from '../db/localDb';
 import { formatCurrency, paymentLabel, maxDiscount, lifecycleLabel } from '../lib/utils';
 import type { Product, ProductVariant, ImeiUnit, Customer, SalePayment } from '../types';
@@ -118,8 +118,27 @@ export default function POSPage() {
             WHERE sm.variant_id = pv.id),
            0
          ) AS stock_qty,
-         (SELECT COUNT(*) FROM imei_units
-          WHERE variant_id = pv.id AND lifecycle_status = 'in_stock') AS imei_available
+         (SELECT COUNT(*) FROM imei_units iu
+          WHERE iu.variant_id = pv.id
+            AND iu.lifecycle_status = 'in_stock'
+            AND NOT EXISTS (
+              SELECT 1 FROM sale_lines sl
+              JOIN sales s ON s.id = sl.sale_id
+              WHERE sl.imei_unit_id = iu.id AND s.status <> 'cancelled'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM imei_units iu2
+              WHERE iu2.id <> iu.id
+                AND (iu2.imei1 = iu.imei1 OR (iu.imei2 IS NOT NULL AND iu.imei2 <> '' AND iu2.imei2 = iu.imei2))
+                AND (
+                  iu2.lifecycle_status = 'sold'
+                  OR EXISTS (
+                    SELECT 1 FROM sale_lines sl2
+                    JOIN sales s2 ON s2.id = sl2.sale_id
+                    WHERE sl2.imei_unit_id = iu2.id AND s2.status <> 'cancelled'
+                  )
+                )
+            )) AS imei_available
        FROM products p
        JOIN product_variants pv ON pv.product_id = p.id
        WHERE LOWER(p.brand) LIKE $1 OR LOWER(p.model) LIKE $1
@@ -163,31 +182,74 @@ export default function POSPage() {
     return () => clearTimeout(timer);
   }, [searchQuery, doSearch]);
 
+  const findAvailableImeiForVariant = async (variantId: string): Promise<ImeiUnit | null> => {
+    const inCartIds = new Set(
+      cart.items.filter((item) => item.imeiUnitId).map((item) => item.imeiUnitId as string)
+    );
+    const candidates = await query<ImeiUnit>(
+      `SELECT iu.*
+       FROM imei_units iu
+       WHERE iu.variant_id = $1
+         AND iu.lifecycle_status = 'in_stock'
+         AND NOT EXISTS (
+           SELECT 1 FROM sale_lines sl
+           JOIN sales s ON s.id = sl.sale_id
+           WHERE sl.imei_unit_id = iu.id AND s.status <> 'cancelled'
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM imei_units iu2
+           WHERE iu2.id <> iu.id
+             AND (iu2.imei1 = iu.imei1 OR (iu.imei2 IS NOT NULL AND iu.imei2 <> '' AND iu2.imei2 = iu.imei2))
+             AND (
+               iu2.lifecycle_status = 'sold'
+               OR EXISTS (
+                 SELECT 1 FROM sale_lines sl2
+                 JOIN sales s2 ON s2.id = sl2.sale_id
+                 WHERE sl2.imei_unit_id = iu2.id AND s2.status <> 'cancelled'
+               )
+             )
+         )
+       ORDER BY iu.received_at ASC`,
+      [variantId]
+    );
+    return candidates.find((unit) => !inCartIds.has(unit.id)) ?? null;
+  };
+
   const handleBarcodeSearch = async (scannedValue?: string) => {
     const code = (scannedValue ?? searchQuery).trim();
     if (!code) return;
     setError(''); setUnknownBarcode('');
-    const imeiDigits = extractImeiDigits(code);
-    const imeiMatch = await queryOne<{ pv_id: string; iu_id: string; imei1: string; p_id: string }>(
-      `SELECT pv.id as pv_id, iu.id as iu_id, iu.imei1, pv.product_id as p_id
-       FROM imei_units iu
-       JOIN product_variants pv ON pv.id = iu.variant_id
-       WHERE (iu.imei1 = $1 OR iu.imei2 = $1 OR ($2 <> '' AND (iu.imei1 = $2 OR iu.imei2 = $2)))
-         AND iu.lifecycle_status = 'in_stock'
-         AND NOT EXISTS (SELECT 1 FROM product_variants bx WHERE bx.barcode = $1 OR bx.sku = $1)`,
-      [code, imeiDigits]
-    );
-    if (imeiMatch) {
-      const product = await queryOne<Product>('SELECT * FROM products WHERE id = $1', [imeiMatch.p_id]);
-      const variant = await queryOne<ProductVariant>('SELECT * FROM product_variants WHERE id = $1', [imeiMatch.pv_id]);
+
+    // Vérifier d'abord si le code scanné correspond à un IMEI connu (sold ou non disponible prioritaire),
+    // avant tout repli vers le code-barres modèle.
+    const existingImei = await findExistingImei(code);
+    if (existingImei) {
+      const productLabel = [existingImei.brand, existingImei.model].filter(Boolean).join(' ').trim() || 'Appareil enregistré';
+      const ticketPart = existingImei.ticket_number ? ` · ticket ${existingImei.ticket_number}` : '';
+      if (existingImei.lifecycle_status !== 'in_stock') {
+        setSearchQuery('');
+        setScanMode(false);
+        setError(
+          existingImei.lifecycle_status === 'sold'
+            ? `Téléphone déjà vendu : ${productLabel} (IMEI ${existingImei.imei1}${ticketPart}). Il ne peut plus être vendu ni enregistré à nouveau.`
+            : `Cet IMEI (${existingImei.imei1} · ${productLabel}) n’est pas disponible en stock (statut : ${lifecycleLabel(existingImei.lifecycle_status)}).`
+        );
+        return;
+      }
+
+      const product = existingImei.product_id
+        ? await queryOne<Product>('SELECT * FROM products WHERE id = $1', [existingImei.product_id])
+        : null;
+      const variant = await queryOne<ProductVariant>('SELECT * FROM product_variants WHERE id = $1', [existingImei.variant_id]);
       if (product && variant) {
-        const added = cart.addItem(product, variant, imeiMatch.iu_id, imeiMatch.imei1);
+        const added = cart.addItem(product, variant, existingImei.id, existingImei.imei1);
         if (!added.ok) setError(added.message || 'Ajout impossible.');
         setSearchQuery('');
         setScanMode(false);
         return;
       }
     }
+
     const barcodeMatch = await queryOne<{ p_id: string; pv_id: string; stock_qty: number }>(
       `SELECT pv.product_id as p_id, pv.id as pv_id,
               COALESCE((SELECT SUM(CASE WHEN sm.direction = 'in' THEN sm.quantity ELSE -sm.quantity END)
@@ -200,15 +262,12 @@ export default function POSPage() {
       const variant = await queryOne<ProductVariant>('SELECT * FROM product_variants WHERE id = $1', [barcodeMatch.pv_id]);
       if (product && variant) {
         if (product.is_serialized) {
-          const imei = await queryOne<ImeiUnit>(
-            `SELECT * FROM imei_units WHERE variant_id = $1 AND lifecycle_status = 'in_stock' LIMIT 1`,
-            [variant.id]
-          );
+          const imei = await findAvailableImeiForVariant(variant.id);
           if (imei) {
             const added = cart.addItem(product, variant, imei.id, imei.imei1);
             if (!added.ok) setError(added.message || 'Ajout impossible.');
           } else {
-            setError('Aucun IMEI en stock pour ce modèle');
+            setError('Aucun autre IMEI disponible en stock pour ce modèle');
           }
         } else {
           const available = Math.max(0, Number(barcodeMatch.stock_qty ?? 0));
@@ -228,21 +287,6 @@ export default function POSPage() {
       }
     }
 
-    // Ne jamais proposer « Créer dans le stock » pour un IMEI déjà vendu ou déjà enregistré.
-    const existingImei = await findExistingImei(code);
-    if (existingImei) {
-      const productLabel = [existingImei.brand, existingImei.model].filter(Boolean).join(' ').trim() || 'Appareil enregistré';
-      const ticketPart = existingImei.ticket_number ? ` · ticket ${existingImei.ticket_number}` : '';
-      setSearchQuery('');
-      setScanMode(false);
-      setError(
-        existingImei.lifecycle_status === 'sold'
-          ? `Téléphone déjà vendu : ${productLabel} (IMEI ${existingImei.imei1}${ticketPart}). Il ne peut plus être vendu ni enregistré à nouveau.`
-          : `Cet IMEI (${existingImei.imei1} · ${productLabel}) n’est pas disponible en stock (statut : ${lifecycleLabel(existingImei.lifecycle_status)}).`
-      );
-      return;
-    }
-
     setSearchQuery(code);
     setUnknownBarcode(code);
     setError('Produit introuvable');
@@ -251,12 +295,9 @@ export default function POSPage() {
   const handleAddProduct = async (result: SearchResult) => {
     setError('');
     if (result.product.is_serialized) {
-      const imei = await queryOne<ImeiUnit>(
-        `SELECT * FROM imei_units WHERE variant_id = $1 AND lifecycle_status = 'in_stock' LIMIT 1`,
-        [result.variant.id]
-      );
+      const imei = await findAvailableImeiForVariant(result.variant.id);
       if (!imei) {
-        setError(`Aucun IMEI en stock pour ${result.product.brand} ${result.product.model}`);
+        setError(`Aucun autre IMEI disponible en stock pour ${result.product.brand} ${result.product.model}`);
         return;
       }
       const added = cart.addItem(result.product, result.variant, imei.id, imei.imei1);
@@ -274,6 +315,25 @@ export default function POSPage() {
     if (cart.items.length === 0) { setCheckoutError('Le panier est vide.'); return; }
     setCheckingOut(true);
     try {
+      // Vérifie qu'aucun téléphone sérialisé du panier n'a déjà été vendu (sync temps réel ou double scan).
+      for (const item of cart.items) {
+        if (!item.imeiUnitId) continue;
+        const unit = await queryOne<{ lifecycle_status: string; imei1: string; imei2: string | null }>(
+          'SELECT lifecycle_status, imei1, imei2 FROM imei_units WHERE id = $1',
+          [item.imeiUnitId]
+        );
+        if (!unit) {
+          setCheckoutError(`L’IMEI ${item.imei1 || item.product.model} est introuvable en base. Retire-le du panier.`);
+          return;
+        }
+        const activeSale = await findSoldSaleForImei({ imeiUnitId: item.imeiUnitId, imei1: unit.imei1, imei2: unit.imei2 });
+        if (unit.lifecycle_status !== 'in_stock' || activeSale) {
+          const ticketPart = activeSale?.ticket_number ? ` (ticket ${activeSale.ticket_number})` : '';
+          setCheckoutError(`Téléphone déjà vendu : ${item.product.brand} ${item.product.model} · IMEI ${unit.imei1}${ticketPart}. Retire-le du panier avant d’encaisser.`);
+          return;
+        }
+      }
+
       // Source de vérité = base locale, pas uniquement l'état potentiellement périmé du contexte.
       let activeCashSession = cashSession;
       try {

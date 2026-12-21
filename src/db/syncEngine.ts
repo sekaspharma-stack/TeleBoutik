@@ -15,7 +15,7 @@ import { withTimeout } from '../lib/async';
 
 const CLOUD_WRITE_TIMEOUT_MS = 20000;
 const CLOUD_READ_TIMEOUT_MS = 25000;
-import type { SyncOp, Sale, SaleLine, SalePayment, StockMovement, CashMovement, JournalEntry, AuditLog } from '../types';
+import type { SyncOp, Sale, SaleLine, SalePayment, StockMovement, CashMovement, JournalEntry, AuditLog, ImeiUnit } from '../types';
 
 type SyncResult = {
   synced: number;
@@ -144,15 +144,53 @@ async function upsertSale(recordId: string, data: Sale): Promise<void> {
     });
   }
 
+  const imeiIds = Array.from(new Set(lines.map((l) => l.imei_unit_id).filter((id): id is string => Boolean(id))));
+  for (const imeiId of imeiIds) {
+    const units = await query<ImeiUnit>('SELECT * FROM imei_units WHERE id = $1 LIMIT 1', [imeiId]);
+    const unit = units[0];
+    if (!unit) continue;
+    batch.set(doc(db, 'imei_units', unit.id), {
+      id: unit.id,
+      variant_id: unit.variant_id,
+      imei1: unit.imei1,
+      imei2: unit.imei2 ?? null,
+      serial_number: unit.serial_number ?? null,
+      lifecycle_status: unit.lifecycle_status,
+      cost: unit.cost ?? 0,
+      grade: unit.grade ?? null,
+      received_at: unit.received_at,
+      sold_at: unit.sold_at ?? null,
+      notes: unit.notes ?? null,
+      synced_at: serverTimestamp(),
+    }, { merge: true });
+  }
+
   await batch.commit();
 }
 
 async function cancelSaleCloud(recordId: string): Promise<void> {
-  await setDoc(doc(db, 'sales', recordId), {
+  const batch: WriteBatch = writeBatch(db);
+  batch.set(doc(db, 'sales', recordId), {
     id: recordId,
     status: 'cancelled',
     synced_at: serverTimestamp(),
   }, { merge: true });
+
+  const lines = await query<SaleLine>('SELECT imei_unit_id FROM sale_lines WHERE sale_id = $1 AND imei_unit_id IS NOT NULL', [recordId]);
+  const imeiIds = Array.from(new Set(lines.map((l) => l.imei_unit_id).filter((id): id is string => Boolean(id))));
+  for (const imeiId of imeiIds) {
+    const units = await query<ImeiUnit>('SELECT * FROM imei_units WHERE id = $1 LIMIT 1', [imeiId]);
+    const unit = units[0];
+    if (!unit) continue;
+    batch.set(doc(db, 'imei_units', unit.id), {
+      id: unit.id,
+      lifecycle_status: unit.lifecycle_status,
+      sold_at: unit.sold_at ?? null,
+      synced_at: serverTimestamp(),
+    }, { merge: true });
+  }
+
+  await batch.commit();
 }
 
 async function syncEntity(entity: string, operation: string, recordId: string, rawData: string): Promise<void> {

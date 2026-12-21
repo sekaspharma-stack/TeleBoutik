@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RadioTower, Search, Ban, CheckCircle2, AlertTriangle, Printer } from 'lucide-react';
+import { RadioTower, Ban, CheckCircle2, AlertTriangle, Printer, RotateCcw, X, PlusCircle } from 'lucide-react';
 import { getDb, query, queryOne, execute, generateId, now } from '../db/localDb';
 import { addAuditLog } from '../db/audit';
 import { scheduleLocalTableSync } from '../db/syncEngine';
@@ -79,6 +79,14 @@ export default function TelecomSalesPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [receipt, setReceipt] = useState<ServiceReceiptInput | null>(null);
+  const [showStockModal, setShowStockModal] = useState(false);
+  const [stockModalType, setStockModalType] = useState<'units' | 'data_bundle'>('units');
+  const [stockModalMode, setStockModalMode] = useState<'reset' | 'add'>('reset');
+  const [stockModalQty, setStockModalQty] = useState('');
+  const [stockModalReason, setStockModalReason] = useState('');
+  const [stockModalBusy, setStockModalBusy] = useState(false);
+  const [stockModalError, setStockModalError] = useState('');
+  const [stockSoldCounts, setStockSoldCounts] = useState<Record<'units' | 'data_bundle', number>>({ units: 0, data_bundle: 0 });
 
   const load = useCallback(async () => {
     if (!user || !store) return;
@@ -94,6 +102,14 @@ export default function TelecomSalesPage() {
     setRows(history);
     const stockRows = await query<{ service_type: 'units' | 'data_bundle'; quantity: number }>(`SELECT service_type, quantity FROM telecom_stock WHERE store_id = $1 AND operator = 'airtel'`, [store.id]);
     setUnitStock({ units: Number(stockRows.find(r => r.service_type === 'units')?.quantity ?? 0), data_bundle: Number(stockRows.find(r => r.service_type === 'data_bundle')?.quantity ?? 0) });
+    const countRows = await query<{ service_type: 'units' | 'data_bundle'; n: number | string }>(
+      `SELECT service_type, COUNT(*) AS n FROM telecom_transactions WHERE store_id = $1 AND status = 'completed' GROUP BY service_type`,
+      [store.id]
+    );
+    setStockSoldCounts({
+      units: Number(countRows.find((r) => r.service_type === 'units')?.n ?? 0),
+      data_bundle: Number(countRows.find((r) => r.service_type === 'data_bundle')?.n ?? 0),
+    });
     if (!active) { setBalances({}); return; }
     const movements = await query<MovementRow>('SELECT currency_code, payment_method, direction, amount, original_amount FROM cash_movements WHERE cash_session_id = $1', [active.id]);
     const next: Record<string, number> = {};
@@ -160,27 +176,93 @@ export default function TelecomSalesPage() {
     } catch (err) { const msg = err instanceof Error ? err.message : String(err); setError(/unique|duplicate/i.test(msg) ? 'Référence déjà utilisée.' : `Vente non enregistrée : ${msg}`); }
   };
 
-  const setInitialFloat = async () => {
-    if (!user || !store) return;
-    const typeChoice = window.prompt('Quel stock veux-tu définir ? 1 = Unités, 2 = Megas', serviceType === 'units' ? '1' : '2');
-    if (typeChoice === null) return;
-    const type = typeChoice.trim() === '1' ? 'units' : typeChoice.trim() === '2' ? 'data_bundle' : null;
-    if (!type) { setError('Choix invalide. Saisis 1 pour unités ou 2 pour Megas.'); return; }
-    const existing = await queryOne<{ id: string; quantity: number; initial_quantity: number }>("SELECT id, quantity, initial_quantity FROM telecom_stock WHERE store_id=$1 AND service_type=$2 AND operator='airtel'", [store.id, type]);
-    const sold = await queryOne<{ n: number | string }>("SELECT COUNT(*) n FROM telecom_transactions WHERE store_id=$1 AND service_type=$2 AND status='completed'", [store.id, type]);
-    if (existing && Number(sold?.n ?? 0) > 0) { setError('Des ventes existent déjà pour ce type. Le stock ne peut pas être réinitialisé ici, afin de ne pas fausser l’inventaire.'); return; }
-    const raw = window.prompt(`Stock initial en nombre d’unités ${type === 'units' ? 'téléphoniques' : 'de Megas'} :`, String(existing?.quantity ?? 0));
-    if (raw === null) return;
-    const amount = Number(raw);
-    if (!Number.isInteger(amount) || amount < 0) { setError('Saisis un nombre entier positif ou zéro.'); return; }
-    const id = existing?.id ?? generateId(); const timestamp = now();
+  const openStockModal = (type: 'units' | 'data_bundle' = serviceType) => {
+    setStockModalType(type);
+    setStockModalMode('reset');
+    setStockModalQty(String(unitStock[type] ?? 0));
+    setStockModalReason('');
+    setStockModalError('');
+    setShowStockModal(true);
+  };
+
+  const saveTelecomStock = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!user || !store || stockModalBusy) return;
+    setStockModalError('');
+    setError('');
+    setSuccess('');
+
+    const rawAmount = Number(stockModalQty);
+    if (!Number.isFinite(rawAmount) || !Number.isInteger(rawAmount) || rawAmount < 0) {
+      setStockModalError('Saisis un nombre entier positif ou zéro.');
+      return;
+    }
+    if (stockModalMode === 'add' && rawAmount <= 0) {
+      setStockModalError('Pour un ajout au stock, saisis une quantité supérieure à 0.');
+      return;
+    }
+
+    const existing = await queryOne<{ id: string; quantity: number; initial_quantity: number }>(
+      "SELECT id, quantity, initial_quantity FROM telecom_stock WHERE store_id=$1 AND service_type=$2 AND operator='airtel'",
+      [store.id, stockModalType]
+    );
+    const soldCount = stockSoldCounts[stockModalType] ?? 0;
+    const isResettingWithHistory = stockModalMode === 'reset' && Boolean(existing) && soldCount > 0;
+
+    if (isResettingWithHistory && !['owner', 'manager'].includes(user.role)) {
+      setStockModalError('Seul le propriétaire ou le gérant peut réinitialiser un stock ayant déjà des ventes.');
+      return;
+    }
+
+    const reason = stockModalReason.trim();
+    if (isResettingWithHistory && !reason) {
+      setStockModalError('Indique un motif (ex. nouveau lot, inventaire réel, correction).');
+      return;
+    }
+
+    const prevQty = Number(existing?.quantity ?? 0);
+    const nextQty = stockModalMode === 'add' ? prevQty + rawAmount : rawAmount;
+    const nextInitial = stockModalMode === 'add'
+      ? Number(existing?.initial_quantity ?? 0) + rawAmount
+      : rawAmount;
+    const id = existing?.id ?? generateId();
+    const timestamp = now();
+
+    setStockModalBusy(true);
     try {
-      await execute("INSERT INTO telecom_stock (id,store_id,service_type,operator,quantity,initial_quantity,created_by,updated_at) VALUES ($1,$2,$3,'airtel',$4,$4,$5,$6) ON CONFLICT (store_id,service_type,operator) DO UPDATE SET quantity=EXCLUDED.quantity,initial_quantity=EXCLUDED.initial_quantity,updated_at=EXCLUDED.updated_at", [id, store.id, type, amount, user.id, timestamp]);
-      await execute("INSERT INTO app_meta (key,value) VALUES ($1,'upsert') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", [`cloud_pending:telecom_stock:${id}`]);
+      await execute(
+        `INSERT INTO telecom_stock (id,store_id,service_type,operator,quantity,initial_quantity,created_by,updated_at)
+         VALUES ($1,$2,$3,'airtel',$4,$5,$6,$7)
+         ON CONFLICT (store_id,service_type,operator)
+         DO UPDATE SET quantity=EXCLUDED.quantity,initial_quantity=EXCLUDED.initial_quantity,updated_at=EXCLUDED.updated_at`,
+        [id, store.id, stockModalType, nextQty, nextInitial, user.id, timestamp]
+      );
+      await execute(
+        "INSERT INTO app_meta (key,value) VALUES ($1,'upsert') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+        [`cloud_pending:telecom_stock:${id}`]
+      );
       scheduleLocalTableSync('telecom_stock', id);
-      setSuccess(`Stock initial ${type === 'units' ? 'unités' : 'Megas'} défini : ${amount.toLocaleString('fr-FR')} unités.`);
+      await addAuditLog(
+        user,
+        'telecom_stock',
+        stockModalMode === 'add' ? 'restock' : existing ? 'reset' : 'set_initial',
+        existing ? { id, service_type: stockModalType, quantity: prevQty, initial_quantity: Number(existing.initial_quantity ?? 0) } : null,
+        { id, service_type: stockModalType, quantity: nextQty, initial_quantity: nextInitial, added: stockModalMode === 'add' ? rawAmount : null, reason: reason || null, sold_count: soldCount }
+      );
+
+      const typeLabel = stockModalType === 'units' ? 'unités' : 'Megas';
+      setSuccess(
+        stockModalMode === 'add'
+          ? `Stock ${typeLabel} augmenté de ${rawAmount.toLocaleString('fr-FR')} (nouveau total : ${nextQty.toLocaleString('fr-FR')}).`
+          : `Stock ${typeLabel} réinitialisé et redéfini à ${nextQty.toLocaleString('fr-FR')} unités.`
+      );
+      setShowStockModal(false);
       await load();
-    } catch (err) { setError(`Stock non enregistré : ${err instanceof Error ? err.message : String(err)}`); }
+    } catch (err) {
+      setStockModalError(`Stock non enregistré : ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setStockModalBusy(false);
+    }
   };
 
   const cancel = async (row: TelecomTransaction) => {
@@ -223,7 +305,7 @@ export default function TelecomSalesPage() {
         <h1 className="page-title flex items-center gap-2.5"><RadioTower className="h-6 w-6 text-primary-600" /> Vente d’unités & Megas</h1>
         <p className="page-subtitle">Ventes Airtel : quantité / valeur, coût d’achat et prix reçu.</p>
       </div>
-      <button type="button" onClick={() => void setInitialFloat()} className="btn-secondary shrink-0">Stock initial unités / Megas</button>
+      <button type="button" onClick={() => openStockModal(serviceType)} className="btn-secondary shrink-0"><RotateCcw className="h-4 w-4" /> Gérer / Réinitialiser le stock</button>
     </div>
     {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertTriangle className="mr-2 inline h-4 w-4" />{error}</div>}
     {success && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700"><CheckCircle2 className="mr-2 inline h-4 w-4" />{success}</div>}
@@ -262,5 +344,103 @@ export default function TelecomSalesPage() {
       />
       <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="px-4 py-2.5 text-left">Date</th><th className="px-4 py-2.5 text-left">Type / opérateur</th><th className="px-4 py-2.5 text-left">Client</th><th className="px-4 py-2.5 text-left">Vendeur</th><th className="px-4 py-2.5 text-left">Référence</th><th className="px-4 py-2.5 text-right">Coût</th><th className="px-4 py-2.5 text-right">Vente</th><th className="px-4 py-2.5 text-right">Marge</th><th className="px-4 py-2.5 text-left">Statut</th><th className="px-4 py-2.5 text-center">Action</th></tr></thead><tbody>{visibleRows.map(r => <tr key={r.id}><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(r.created_at)}</td><td className="px-4 py-2.5"><span className="font-medium text-slate-900">{r.service_type === 'units' ? 'Unités' : 'Megas / Data'}</span><div className="text-xs text-slate-500">{labelOperator(r.operator)} · {r.service_name}</div></td><td className="whitespace-nowrap px-4 py-2.5">{r.customer_name && <span className="block font-medium text-slate-900">{r.customer_name}</span>}<span className="font-mono text-xs text-slate-500">{r.customer_phone}</span></td><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600">{r.agent_name || '—'}</td><td className="px-4 py-2.5 font-mono text-xs text-slate-700">{r.reference}</td><td className="whitespace-nowrap px-4 py-2.5 text-right text-slate-600 tabular-nums">{formatCurrency(r.cost_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">{formatCurrency(r.sale_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-success-600 tabular-nums">{formatCurrency(r.sale_amount - r.cost_amount, r.currency_code)}</td><td className="px-4 py-2.5">{r.status === 'cancelled' ? <><span className="badge-error">Annulée</span>{r.cancel_reason && <div className="mt-0.5 text-xs text-slate-400">{r.cancel_reason}</div>}</> : <span className="badge-success">Réussie</span>}</td><td className="whitespace-nowrap px-4 py-2.5 text-center"><div className="inline-flex items-center gap-2"><button type="button" onClick={() => void buildTelecomReceipt(r).then(setReceipt)} className="text-xs font-semibold text-primary-700 hover:underline"><Printer className="mr-1 inline h-3.5 w-3.5"/>Reçu</button>{r.status === 'completed' && ['owner','manager'].includes(user.role) && <button type="button" disabled={busy} onClick={() => void cancel(r)} className="text-xs font-semibold text-error-600 hover:underline disabled:opacity-50"><Ban className="mr-1 inline h-3.5 w-3.5"/>Annuler</button>}</div></td></tr>)}{visibleRows.length === 0 && <tr><td colSpan={10} className="p-10 text-center text-sm text-slate-400">Aucune recharge à afficher.</td></tr>}</tbody></table></div></div>
     {receipt && <ServiceReceiptModal input={receipt} onClose={() => setReceipt(null)} />}
+    {showStockModal && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={() => { if (!stockModalBusy) setShowStockModal(false); }}>
+        <form onSubmit={saveTelecomStock} onClick={(e) => e.stopPropagation()} className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in">
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+            <h2 className="font-display text-base font-bold text-slate-900">Gérer le stock unités / Megas</h2>
+            <button type="button" onClick={() => setShowStockModal(false)} disabled={stockModalBusy} aria-label="Fermer" className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="space-y-4 p-5">
+            <div>
+              <span className="label">Type de stock Airtel</span>
+              <div className="segmented mt-1 w-full">
+                <button type="button" onClick={() => { setStockModalType('units'); setStockModalQty(stockModalMode === 'reset' ? String(unitStock.units ?? 0) : ''); setStockModalError(''); }} className={`segmented-btn flex-1 ${stockModalType === 'units' ? 'segmented-btn-active' : ''}`}>Unités ({unitStock.units.toLocaleString('fr-FR')})</button>
+                <button type="button" onClick={() => { setStockModalType('data_bundle'); setStockModalQty(stockModalMode === 'reset' ? String(unitStock.data_bundle ?? 0) : ''); setStockModalError(''); }} className={`segmented-btn flex-1 ${stockModalType === 'data_bundle' ? 'segmented-btn-active' : ''}`}>Megas ({unitStock.data_bundle.toLocaleString('fr-FR')})</button>
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500">
+                Stock actuel : <strong className="text-slate-900 tabular-nums">{unitStock[stockModalType].toLocaleString('fr-FR')}</strong> · {stockSoldCounts[stockModalType]} vente{stockSoldCounts[stockModalType] > 1 ? 's' : ''} enregistrée{stockSoldCounts[stockModalType] > 1 ? 's' : ''}.
+              </p>
+            </div>
+
+            <div>
+              <span className="label">Action</span>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => { setStockModalMode('reset'); setStockModalQty(String(unitStock[stockModalType] ?? 0)); setStockModalError(''); }} className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${stockModalMode === 'reset' ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                  <RotateCcw className="h-3.5 w-3.5" /> Réinitialiser / Redéfinir
+                </button>
+                <button type="button" onClick={() => { setStockModalMode('add'); setStockModalQty(''); setStockModalError(''); }} className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${stockModalMode === 'add' ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                  <PlusCircle className="h-3.5 w-3.5" /> Ajouter au stock
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="label" htmlFor="telecom-stock-qty">
+                  {stockModalMode === 'reset' ? 'Nouveau stock total *' : 'Quantité à ajouter *'}
+                </label>
+                {stockModalMode === 'reset' && (
+                  <button type="button" onClick={() => setStockModalQty('0')} className="text-xs font-semibold text-error-600 hover:underline">
+                    Remettre à 0
+                  </button>
+                )}
+              </div>
+              <input
+                id="telecom-stock-qty"
+                type="number"
+                min={stockModalMode === 'add' ? 1 : 0}
+                step="1"
+                value={stockModalQty}
+                onChange={(e) => setStockModalQty(e.target.value)}
+                className="input mt-1 tabular-nums"
+                placeholder="Ex. 50000"
+                required
+              />
+              {stockModalMode === 'add' && Number.isInteger(Number(stockModalQty)) && Number(stockModalQty) > 0 && (
+                <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                  Nouveau stock estimé : <strong className="text-slate-900">{(unitStock[stockModalType] + Number(stockModalQty)).toLocaleString('fr-FR')}</strong>
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="label" htmlFor="telecom-stock-reason">
+                Motif {stockModalMode === 'reset' && stockSoldCounts[stockModalType] > 0 ? '*' : '(facultatif)'}
+              </label>
+              <input
+                id="telecom-stock-reason"
+                type="text"
+                maxLength={160}
+                value={stockModalReason}
+                onChange={(e) => setStockModalReason(e.target.value)}
+                className="input mt-1"
+                placeholder={stockModalMode === 'reset' ? 'Ex. Nouveau lot / Inventaire physique' : 'Ex. Approvisionnement Airtel'}
+              />
+              {stockModalMode === 'reset' && stockSoldCounts[stockModalType] > 0 && (
+                <p className="mt-1 text-xs text-amber-700">
+                  L’historique des ventes est conservé. Cette réinitialisation est enregistrée dans le journal d’audit.
+                </p>
+              )}
+            </div>
+
+            {stockModalError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700" role="alert">
+                {stockModalError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowStockModal(false)} disabled={stockModalBusy} className="btn-secondary">Annuler</button>
+              <LoadingButton type="submit" loading={stockModalBusy} loadingText="Enregistrement…" className="btn-primary">
+                {stockModalMode === 'reset' ? 'Enregistrer le nouveau stock' : 'Ajouter au stock'}
+              </LoadingButton>
+            </div>
+          </div>
+        </form>
+      </div>
+    )}
   </div>;
 }

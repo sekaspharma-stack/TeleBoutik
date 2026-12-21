@@ -22,8 +22,43 @@ export function extractImeiDigits(value: string): string {
 }
 
 /**
+ * Vérifie si une unité IMEI (ou toute autre fiche partageant le même IMEI1/IMEI2)
+ * figure déjà dans une vente non annulée.
+ */
+export async function findSoldSaleForImei(params: {
+  imeiUnitId?: string | null;
+  imei1?: string | null;
+  imei2?: string | null;
+}): Promise<{ ticket_number: string; imei1: string } | null> {
+  const unitId = params.imeiUnitId?.trim() || '';
+  const imei1 = params.imei1?.trim() || '';
+  const imei2 = params.imei2?.trim() || '';
+  const d1 = extractImeiDigits(imei1);
+  const d2 = extractImeiDigits(imei2);
+
+  return queryOne<{ ticket_number: string; imei1: string }>(
+    `SELECT s.ticket_number, iu.imei1
+     FROM sale_lines sl
+     JOIN sales s ON s.id = sl.sale_id
+     JOIN imei_units iu ON iu.id = sl.imei_unit_id
+     WHERE s.status <> 'cancelled'
+       AND (
+         ($1 <> '' AND sl.imei_unit_id = $1)
+         OR ($2 <> '' AND (iu.imei1 = $2 OR iu.imei2 = $2))
+         OR ($3 <> '' AND (iu.imei1 = $3 OR iu.imei2 = $3))
+         OR ($4 <> '' AND (iu.imei1 = $4 OR iu.imei2 = $4))
+         OR ($5 <> '' AND (iu.imei1 = $5 OR iu.imei2 = $5))
+       )
+     ORDER BY s.sale_date DESC
+     LIMIT 1`,
+    [unitId, imei1, imei2, d1, d2]
+  );
+}
+
+/**
  * Recherche un IMEI déjà enregistré (en stock, vendu, en SAV, repris ou retiré)
- * afin d'empêcher son réenregistrement comme nouveau téléphone.
+ * afin d'empêcher son réenregistrement comme nouveau téléphone ou sa revente.
+ * Les fiches vendues (ou liées à une vente active) sont toujours prioritaires.
  */
 export async function findExistingImei(code: string): Promise<ExistingImeiMatch | null> {
   const raw = code.trim();
@@ -38,26 +73,39 @@ export async function findExistingImei(code: string): Promise<ExistingImeiMatch 
      LEFT JOIN products p ON p.id = pv.product_id
      WHERE iu.imei1 = $1 OR iu.imei2 = $1
         OR ($2 <> '' AND (iu.imei1 = $2 OR iu.imei2 = $2))
+     ORDER BY
+       CASE
+         WHEN iu.lifecycle_status = 'sold' THEN 0
+         WHEN EXISTS (
+           SELECT 1 FROM sale_lines sl
+           JOIN sales s ON s.id = sl.sale_id
+           WHERE sl.imei_unit_id = iu.id AND s.status <> 'cancelled'
+         ) THEN 0
+         WHEN iu.lifecycle_status <> 'in_stock' THEN 1
+         ELSE 2
+       END,
+       iu.sold_at DESC NULLS LAST,
+       iu.received_at DESC NULLS LAST
      LIMIT 1`,
     [raw, digits]
   );
   if (!match) return null;
 
-  let ticket_number: string | null = null;
-  if (match.lifecycle_status !== 'in_stock') {
-    const sale = await queryOne<{ ticket_number: string }>(
-      `SELECT s.ticket_number
-       FROM sale_lines sl
-       JOIN sales s ON s.id = sl.sale_id
-       WHERE sl.imei_unit_id = $1 AND s.status <> 'cancelled'
-       ORDER BY s.sale_date DESC
-       LIMIT 1`,
-      [match.id]
-    );
-    ticket_number = sale?.ticket_number ?? null;
+  const activeSale = await findSoldSaleForImei({
+    imeiUnitId: match.id,
+    imei1: match.imei1,
+    imei2: match.imei2,
+  });
+
+  if (activeSale) {
+    return {
+      ...match,
+      lifecycle_status: 'sold',
+      ticket_number: activeSale.ticket_number,
+    };
   }
 
-  return { ...match, ticket_number };
+  return { ...match, ticket_number: null };
 }
 
 export function formatExistingImeiError(existing: ExistingImeiMatch): string {

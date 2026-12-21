@@ -212,11 +212,35 @@ async function completeSaleInTransaction(
     if (item.imei_unit_id) {
       if (seenUnits.has(item.imei_unit_id)) throw new Error('La même unité IMEI apparaît deux fois dans le panier.');
       seenUnits.add(item.imei_unit_id);
-      // Garde-fou : une unité IMEI ne peut être vendue qu'une seule fois, même si deux validations arrivent presque en même temps.
-      const unit = await queryOne<{ lifecycle_status: string; imei1: string; variant_id: string }>('SELECT lifecycle_status, imei1, variant_id FROM imei_units WHERE id = $1', [item.imei_unit_id]);
+      // Garde-fou : une unité IMEI (ou tout doublon portant le même IMEI1/IMEI2) ne peut être vendue qu'une seule fois.
+      const unit = await queryOne<{ lifecycle_status: string; imei1: string; imei2: string | null; variant_id: string }>(
+        'SELECT lifecycle_status, imei1, imei2, variant_id FROM imei_units WHERE id = $1',
+        [item.imei_unit_id]
+      );
       if (!unit) throw new Error('Unité IMEI introuvable.');
       if (unit.variant_id !== item.variant_id) throw new Error(`L'IMEI ${unit.imei1} n'appartient pas à l'article « ${label} ».`);
-      if (unit.lifecycle_status !== 'in_stock') throw new Error(`L'IMEI ${unit.imei1} n'est plus en stock (déjà vendu ?). Retire-le du panier.`);
+      if (unit.lifecycle_status !== 'in_stock') {
+        throw new Error(`L'IMEI ${unit.imei1} n'est plus en stock (déjà vendu ?). Retire-le du panier.`);
+      }
+      const existingSale = await queryOne<{ ticket_number: string }>(
+        `SELECT s.ticket_number
+         FROM sale_lines sl
+         JOIN sales s ON s.id = sl.sale_id
+         JOIN imei_units iu ON iu.id = sl.imei_unit_id
+         WHERE s.status <> 'cancelled'
+           AND (
+             sl.imei_unit_id = $1
+             OR iu.imei1 = $2
+             OR ($3 <> '' AND (iu.imei1 = $3 OR iu.imei2 = $3))
+             OR (iu.imei2 IS NOT NULL AND iu.imei2 <> '' AND iu.imei2 = $2)
+           )
+         ORDER BY s.sale_date DESC
+         LIMIT 1`,
+        [item.imei_unit_id, unit.imei1, unit.imei2 ?? '']
+      );
+      if (existingSale) {
+        throw new Error(`L'IMEI ${unit.imei1} a déjà été vendu (ticket ${existingSale.ticket_number}). Vente refusée.`);
+      }
     } else {
       requestedByVariant.set(item.variant_id, (requestedByVariant.get(item.variant_id) ?? 0) + item.quantity);
     }
@@ -329,9 +353,16 @@ async function completeSaleInTransaction(
 
     if (item.imei_unit_id) {
       await execute(
-        `UPDATE imei_units SET lifecycle_status = 'sold', sold_at = $1 WHERE id = $2`,
+        `UPDATE imei_units SET lifecycle_status = 'sold', sold_at = $1 WHERE id = $2 AND lifecycle_status = 'in_stock'`,
         [now(), item.imei_unit_id]
       );
+      const updatedUnit = await queryOne<{ lifecycle_status: string; imei1: string }>(
+        'SELECT lifecycle_status, imei1 FROM imei_units WHERE id = $1',
+        [item.imei_unit_id]
+      );
+      if (!updatedUnit || updatedUnit.lifecycle_status !== 'sold') {
+        throw new Error(`L'IMEI ${updatedUnit?.imei1 ?? item.imei_unit_id} n'a pas pu être réservé (déjà vendu ?).`);
+      }
     }
   }
 
