@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Search, Scan, Trash2, ShoppingCart, User, UserCheck, Users, X, Plus, Minus, Check, Phone, Wallet, AlertCircle, Tag, ChevronRight } from 'lucide-react';
-import { useCart } from '../context/CartContext';
+import { Search, Scan, Trash2, ShoppingCart, User, UserCheck, Users, X, Plus, Minus, Check, Phone, Wallet, AlertCircle, Tag, ChevronRight, Eye, ArrowLeft } from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { useCart, type CartItem } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { getSharedOpenSession } from '../lib/workingSession';
 import { query, queryOne } from '../db/localDb';
@@ -9,8 +10,8 @@ import { approveSensitiveAction } from '../db/operations';
 import { addAuditLog, addSyncOp } from '../db/audit';
 import { findExistingImei, findSoldSaleForImei } from '../db/imeiLookup';
 import { generateId, now, execute } from '../db/localDb';
-import { formatCurrency, paymentLabel, maxDiscount, lifecycleLabel } from '../lib/utils';
-import type { Product, ProductVariant, ImeiUnit, Customer, SalePayment } from '../types';
+import { formatCurrency, formatDateTime, paymentLabel, maxDiscount, lifecycleLabel } from '../lib/utils';
+import type { Product, ProductVariant, ImeiUnit, Customer, SalePayment, Store } from '../types';
 import TicketModal from '../components/TicketModal';
 import LoadingButton from '../components/LoadingButton';
 import CameraScanner from '../components/CameraScanner';
@@ -878,6 +879,12 @@ export default function POSPage() {
               saleInFlight.current = false;
             }
           }}
+          store={store}
+          sellerName={user.name}
+          items={cart.items}
+          subtotal={cart.getSubtotal()}
+          globalDiscount={cart.globalDiscount}
+          taxAmount={store.tax_enabled ? cart.getTotal() * store.tax_rate / 100 : 0}
           total={store.tax_enabled ? cart.getTotal() * (1 + store.tax_rate / 100) : cart.getTotal()}
           currency={currency}
           decimals={decimals}
@@ -915,6 +922,12 @@ function PaymentModal({
   error,
   onClose,
   onComplete,
+  store,
+  sellerName,
+  items,
+  subtotal,
+  globalDiscount,
+  taxAmount,
   total,
   currency,
   decimals,
@@ -927,6 +940,12 @@ function PaymentModal({
   error?: string;
   onClose: () => void;
   onComplete: (result: { payments: Array<{ payment_method: SalePayment['payment_method']; amount: number; reference: string | null; currency_code: string; original_amount: number; applied_rate: number }>; changeCurrency: string; changeAmount: number }) => void | Promise<void>;
+  store: Store;
+  sellerName: string;
+  items: CartItem[];
+  subtotal: number;
+  globalDiscount: number;
+  taxAmount: number;
   total: number;
   currency: string;
   decimals: number;
@@ -936,10 +955,28 @@ function PaymentModal({
   exchangeRate: number;
   dualCurrency: boolean;
 }) {
+  const [step, setStep] = useState<'payment' | 'preview'>('payment');
+  const [storeLogo, setStoreLogo] = useState('');
+  const [rccm, setRccm] = useState('');
+  const [previewDate] = useState(() => formatDateTime(new Date().toISOString()));
   const [methods, setMethods] = useState<Array<{ payment_method: string; amount: string; reference: string; currency_code: string }>>([
     { payment_method: 'cash', amount: total.toFixed(decimals), reference: '', currency_code: currency },
   ]);
   const [changeCurrency, setChangeCurrency] = useState<'USD' | 'CDF'>('USD');
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      queryOne<{ value: string }>("SELECT value FROM settings WHERE key = 'store_logo_data_url' LIMIT 1").catch(() => null),
+      queryOne<{ value: string }>("SELECT value FROM settings WHERE key = 'store_rccm' LIMIT 1").catch(() => null),
+    ]).then(([logoRow, rccmRow]) => {
+      if (!alive) return;
+      setStoreLogo(logoRow?.value || '');
+      setRccm((rccmRow?.value || '').trim());
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
   const validRates = saleRate > 0 && exchangeRate > 0 && exchangeRate < saleRate;
   const paidTotal = methods.reduce((sum, m) => { const amount = parseFloat(m.amount) || 0; return sum + (dualCurrency && m.currency_code === 'CDF' && validRates ? amount / saleRate : amount); }, 0);
   const remaining = total - paidTotal;
@@ -952,6 +989,13 @@ function PaymentModal({
     }
     return changeCurrency === 'CDF' && validRates ? rawOverpayment * exchangeRate : rawOverpayment;
   })() : 0;
+
+  const canContinue = !(
+    remaining > 0.01 ||
+    (remaining < -0.01 && (methods.length !== 1 || methods[0].payment_method !== 'cash')) ||
+    (dualCurrency && !validRates) ||
+    !methods.some((m) => (parseFloat(m.amount) || 0) > 0)
+  );
 
   const addMethod = () => {
     if (methods.length >= 4) return;
@@ -974,108 +1018,131 @@ function PaymentModal({
     setMethods(methods.filter((_, i) => i !== idx));
   };
 
+  const preparedPayments = methods
+    .filter((m) => parseFloat(m.amount) > 0)
+    .map((m) => ({
+      payment_method: m.payment_method as SalePayment['payment_method'],
+      amount: dualCurrency && m.currency_code === 'CDF' && validRates ? (parseFloat(m.amount) || 0) / saleRate : (parseFloat(m.amount) || 0),
+      reference: m.reference || null,
+      currency_code: m.currency_code,
+      original_amount: parseFloat(m.amount) || 0,
+      applied_rate: dualCurrency && m.currency_code === 'CDF' && validRates ? saleRate : 1,
+    }));
+
   const handleConfirm = async () => {
-    const payments = methods
-      .filter((m) => parseFloat(m.amount) > 0)
-      .map((m) => ({
-        payment_method: m.payment_method as SalePayment['payment_method'],
-        amount: dualCurrency && m.currency_code === 'CDF' && validRates ? (parseFloat(m.amount) || 0) / saleRate : (parseFloat(m.amount) || 0),
-        reference: m.reference || null,
-        currency_code: m.currency_code,
-        original_amount: parseFloat(m.amount) || 0,
-        applied_rate: dualCurrency && m.currency_code === 'CDF' && validRates ? saleRate : 1,
-      }));
-    if (payments.length === 0) return;
-    return onComplete({ payments, changeCurrency, changeAmount: cashChange });
+    if (preparedPayments.length === 0) return;
+    return onComplete({ payments: preparedPayments, changeCurrency, changeAmount: cashChange });
   };
+
+  // Formats identiques au ticket final (TicketModal)
+  const num = (n: number, cur: string) =>
+    new Intl.NumberFormat('fr-FR', {
+      minimumFractionDigits: cur === 'CDF' ? 0 : (n % 1 === 0 ? 0 : 2),
+      maximumFractionDigits: cur === 'CDF' ? 0 : 2,
+    }).format(n).replace(/[\u00a0\u202f]/g, ' ');
+  const short = (n: number, cur: string) => `${num(n, cur)}${cur === 'USD' ? '$' : cur === 'EUR' ? '€' : ' ' + cur}`;
+  const full = (n: number, cur: string) => `${num(n, cur)} ${cur}`;
+  const customFooter = (store.footer_text || '').trim();
+  const footerText = !customFooter || /^merci de votre visite\s*!?$/i.test(customFooter) ? `${store.name} vous remercie !` : customFooter;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={() => { if (!loading) onClose(); }}>
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-          <h2 className="font-display text-base font-bold text-slate-900">Encaissement</h2>
-          <button type="button" onClick={onClose} disabled={loading} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+      <div
+        className="w-full max-h-[92vh] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in"
+        style={{ maxWidth: step === 'preview' ? '420px' : '448px' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="shrink-0 flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900">
+              {step === 'payment' ? 'Encaissement' : 'Aperçu du ticket'}
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              {step === 'payment' ? 'Étape 1 sur 2 · Paiement' : 'Étape 2 sur 2 · Vérifie avant de valider'}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} disabled={loading} aria-label="Fermer" className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="space-y-4 p-5">
-          <div className="rounded-xl border border-primary-200/80 bg-primary-50/70 p-3.5 text-center">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-primary-700">Total à payer</p>
-            <p className="mt-0.5 font-display text-2xl font-bold text-primary-800 tabular-nums">{formatCurrency(total, currency, decimals)}</p>
-            <p className="mt-1 text-xs font-medium text-slate-600 truncate">
-              Client : <strong className="text-slate-900">{customerLabel}</strong>
-            </p>
-          </div>
-
-          {methods.map((m, idx) => (
-            <div key={idx} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/40 p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">Paiement {idx + 1}</span>
-                {methods.length > 1 && (
-                  <button type="button" onClick={() => removeMethod(idx)} aria-label="Supprimer ce mode" className="rounded p-1 text-slate-400 hover:text-error-600">
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-              <select
-                value={m.payment_method}
-                onChange={(e) => updateMethod(idx, 'payment_method', e.target.value)}
-                className="input"
-              >
-                {PAYMENT_METHODS.map((pm) => (
-                  <option key={pm.value} value={pm.value}>{pm.label}</option>
-                ))}
-              </select>
-              <div className="flex gap-2">
-                {dualCurrency && (
-                  <select value={m.currency_code} onChange={(e) => updateMethod(idx, 'currency_code', e.target.value)} className="input w-24 shrink-0" disabled={!validRates}>
-                    <option value="USD">USD</option><option value="CDF">CDF</option>
-                  </select>
-                )}
-                <input
-                  type="number"
-                  value={m.amount}
-                  onChange={(e) => updateMethod(idx, 'amount', e.target.value)}
-                  placeholder={`Montant ${m.currency_code}`}
-                  className="input flex-1 tabular-nums"
-                />
-                {m.payment_method === 'airtel_money' && (
-                  <input
-                    type="text"
-                    value={m.reference}
-                    onChange={(e) => updateMethod(idx, 'reference', e.target.value)}
-                    placeholder="ID transaction"
-                    className="input flex-1 font-mono"
-                  />
-                )}
-              </div>
-            </div>
-          ))}
-
-          {error && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-sm text-red-700" role="alert">{error}</p>}
-          {dualCurrency && !validRates && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">Configure d’abord les deux taux USD/CDF dans Paramètres → Finance. Les taux doivent être positifs et le taux d’échange inférieur au taux de vente.</p>}
-          {dualCurrency && (
-            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-              <label className="label">Monnaie à rendre (si trop-perçu)</label>
-              <select value={changeCurrency} onChange={(e) => setChangeCurrency(e.target.value as 'USD' | 'CDF')} className="input">
-                <option value="USD">USD (dollars)</option>
-                <option value="CDF">CDF (francs congolais)</option>
-              </select>
-              <p className="text-xs text-slate-600 tabular-nums">
-                Monnaie à rendre estimée : <strong className="text-slate-900">{cashChange.toLocaleString('fr-FR', { maximumFractionDigits: changeCurrency === 'CDF' ? 0 : 2 })} {changeCurrency}</strong>
-                {changeCurrency === 'USD' && methods.some((m) => m.currency_code === 'CDF') ? ` — taux d’échange ${exchangeRate.toLocaleString('fr-FR')} CDF/USD` : ''}
+        {step === 'payment' ? (
+          <div className="overflow-y-auto space-y-4 p-5">
+            <div className="rounded-xl border border-primary-200 bg-primary-50 p-3.5 text-center">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-primary-700">Total à payer</p>
+              <p className="mt-0.5 font-display text-2xl font-bold text-primary-800 tabular-nums">{formatCurrency(total, currency, decimals)}</p>
+              <p className="mt-1 text-xs font-medium text-slate-600 truncate">
+                Client : <strong className="text-slate-900">{customerLabel}</strong>
               </p>
             </div>
-          )}
-          {remaining > 0 && methods.length < 4 && (
-            <button type="button" onClick={addMethod} className="btn-secondary w-full">
-              <Plus className="w-4 h-4" /> Ajouter un mode de paiement
-            </button>
-          )}
 
-          <div className="flex items-center justify-between border-t border-slate-200 pt-3">
-            <div>
+            {methods.map((m, idx) => (
+              <div key={idx} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">Paiement {idx + 1}</span>
+                  {methods.length > 1 && (
+                    <button type="button" onClick={() => removeMethod(idx)} aria-label="Supprimer ce mode" className="rounded p-1 text-slate-400 hover:text-error-600">
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <select
+                  value={m.payment_method}
+                  onChange={(e) => updateMethod(idx, 'payment_method', e.target.value)}
+                  className="input"
+                >
+                  {PAYMENT_METHODS.map((pm) => (
+                    <option key={pm.value} value={pm.value}>{pm.label}</option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  {dualCurrency && (
+                    <select value={m.currency_code} onChange={(e) => updateMethod(idx, 'currency_code', e.target.value)} className="input w-24 shrink-0" disabled={!validRates}>
+                      <option value="USD">USD</option><option value="CDF">CDF</option>
+                    </select>
+                  )}
+                  <input
+                    type="number"
+                    value={m.amount}
+                    onChange={(e) => updateMethod(idx, 'amount', e.target.value)}
+                    placeholder={`Montant ${m.currency_code}`}
+                    className="input flex-1 tabular-nums"
+                  />
+                  {m.payment_method === 'airtel_money' && (
+                    <input
+                      type="text"
+                      value={m.reference}
+                      onChange={(e) => updateMethod(idx, 'reference', e.target.value)}
+                      placeholder="ID transaction"
+                      className="input flex-1 font-mono"
+                    />
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {error && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-sm text-red-700" role="alert">{error}</p>}
+            {dualCurrency && !validRates && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">Configure d’abord les deux taux USD/CDF dans Paramètres → Finance. Les taux doivent être positifs et le taux d’échange inférieur au taux de vente.</p>}
+            {dualCurrency && (
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <label className="label">Monnaie à rendre (si trop-perçu)</label>
+                <select value={changeCurrency} onChange={(e) => setChangeCurrency(e.target.value as 'USD' | 'CDF')} className="input">
+                  <option value="USD">USD (dollars)</option>
+                  <option value="CDF">CDF (francs congolais)</option>
+                </select>
+                <p className="text-xs text-slate-600 tabular-nums">
+                  Monnaie à rendre estimée : <strong className="text-slate-900">{cashChange.toLocaleString('fr-FR', { maximumFractionDigits: changeCurrency === 'CDF' ? 0 : 2 })} {changeCurrency}</strong>
+                  {changeCurrency === 'USD' && methods.some((m) => m.currency_code === 'CDF') ? ` — taux d’échange ${exchangeRate.toLocaleString('fr-FR')} CDF/USD` : ''}
+                </p>
+              </div>
+            )}
+            {remaining > 0 && methods.length < 4 && (
+              <button type="button" onClick={addMethod} className="btn-secondary w-full">
+                <Plus className="w-4 h-4" /> Ajouter un mode de paiement
+              </button>
+            )}
+
+            <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3">
               <p className="text-sm font-medium text-slate-600 tabular-nums">
                 {remaining > 0
                   ? `Reste : ${formatCurrency(remaining, currency, decimals)}`
@@ -1083,22 +1150,155 @@ function PaymentModal({
                   ? `Monnaie : ${formatCurrency(-remaining, currency, decimals)}`
                   : 'Tout payé'}
               </p>
+              <button
+                type="button"
+                onClick={() => setStep('preview')}
+                disabled={!canContinue}
+                className="btn-primary"
+              >
+                <Eye className="w-4 h-4" />
+                Aperçu du ticket
+              </button>
             </div>
-            <LoadingButton
-              onClick={handleConfirm}
-              loading={loading}
-              loadingText="Traitement…"
-              disabled={remaining > 0.01 || (remaining < -0.01 && (methods.length !== 1 || methods[0].payment_method !== 'cash')) || (dualCurrency && !validRates)}
-              className="btn-primary"
-            >
-              Valider la vente
-            </LoadingButton>
           </div>
-        </div>
+        ) : (
+          <>
+            <div className="overflow-y-auto p-4 space-y-3">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900" role="status">
+                Aperçu avant validation : la vente n’est pas encore enregistrée. Après validation, tu pourras imprimer ou partager le ticket.
+              </div>
+
+              {/* Aperçu papier identique au reçu final (toujours fond blanc / texte noir) */}
+              <div
+                style={{
+                  background: '#fff',
+                  color: '#000',
+                  fontFamily: "'Courier New', Courier, monospace",
+                  fontSize: 12,
+                  lineHeight: 1.35,
+                  padding: '14px 12px',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 8,
+                }}
+              >
+                <div style={{ textAlign: 'center' }}>
+                  {storeLogo
+                    ? <img src={storeLogo} alt={`Logo ${store.name}`} style={{ display: 'block', margin: '0 auto 6px', maxHeight: 56, maxWidth: '80%', objectFit: 'contain' }} />
+                    : <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 4, color: '#000' }}>{store.name}</div>}
+                  {rccm && <div style={{ fontWeight: 700, fontSize: 13, letterSpacing: 0.5, color: '#000' }}>RCCM : {rccm}</div>}
+                  {store.phone && <div style={{ color: '#444' }}>Tél: {store.phone}</div>}
+                </div>
+                <div style={{ borderTop: '2px solid #000', margin: '8px 0' }} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ color: '#444' }}>Ticket :</span>
+                  <b style={{ color: '#000' }}>Attribué à la validation</b>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ color: '#444' }}>Date :</span>
+                  <span style={{ color: '#444' }}>{previewDate}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ color: '#444' }}>Vendeur :</span>
+                  <span style={{ color: '#444' }}>{sellerName || '—'}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 2, padding: '3px 6px', background: '#f1f5f9', borderRadius: 4 }}>
+                  <span style={{ color: '#334155', fontWeight: 700 }}>Client :</span>
+                  <b style={{ color: '#000' }}>{customerLabel}</b>
+                </div>
+                <div style={{ borderTop: '1px dashed #000', margin: '8px 0' }} />
+                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid #000' }}>
+                      <th style={{ textAlign: 'left', padding: '2px 0', fontWeight: 400, color: '#000', background: 'transparent', borderBottom: '1px solid #000' }}>LIBELLÉ</th>
+                      <th style={{ textAlign: 'center', padding: '2px 0', fontWeight: 400, color: '#000', background: 'transparent', borderBottom: '1px solid #000' }}>QTÉ</th>
+                      <th style={{ textAlign: 'right', padding: '2px 0', fontWeight: 400, color: '#000', background: 'transparent', borderBottom: '1px solid #000' }}>P.U.</th>
+                      <th style={{ textAlign: 'right', padding: '2px 0', fontWeight: 400, color: '#000', background: 'transparent', borderBottom: '1px solid #000' }}>TOTAL</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((item) => {
+                      const lineNet = item.unitPrice * item.quantity - item.discount;
+                      return (
+                        <tr key={item.key} style={{ verticalAlign: 'top' }}>
+                          <td style={{ padding: '6px 4px 6px 0', color: '#000', borderTop: 0 }}>
+                            <b>{item.product.brand} {item.product.model}</b>
+                            {item.imei1 && <div style={{ color: '#444', overflowWrap: 'anywhere' }}>IMEI:<br />{item.imei1}</div>}
+                            {item.discount > 0 && <div style={{ color: '#444', fontSize: 11 }}>Remise ligne : -{short(item.discount, currency)}</div>}
+                          </td>
+                          <td style={{ textAlign: 'center', padding: '6px 0', color: '#000', borderTop: 0 }}>{item.quantity}</td>
+                          <td style={{ textAlign: 'right', padding: '6px 0 6px 4px', color: '#444', whiteSpace: 'nowrap', borderTop: 0 }}>{short(item.unitPrice, currency)}</td>
+                          <td style={{ textAlign: 'right', padding: '6px 0 6px 4px', fontWeight: 700, whiteSpace: 'nowrap', color: '#000', borderTop: 0 }}>{short(lineNet, currency)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0', color: '#000' }}>
+                  <span>Sous-total :</span><b>{full(subtotal, currency)}</b>
+                </div>
+                {globalDiscount > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0', color: '#444' }}>
+                    <span>Remise :</span><span>-{full(globalDiscount, currency)}</span>
+                  </div>
+                )}
+                {taxAmount > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0', color: '#444' }}>
+                    <span>{store.tax_rate ? `TVA (${store.tax_rate}%) :` : 'TVA :'}</span><span>{full(taxAmount, currency)}</span>
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, background: '#000', color: '#fff', fontWeight: 700, fontSize: 15, padding: '5px 8px', margin: '6px 0' } as CSSProperties}>
+                  <span>TOTAL :</span><span>{full(total, currency)}</span>
+                </div>
+                <div style={{ borderTop: '1px dashed #000', margin: '6px 0' }} />
+                {preparedPayments.map((p, idx) => (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, color: '#444' }}>
+                    <span>{paymentLabel(p.payment_method)} ({p.currency_code}){p.reference ? ` · ${p.reference}` : ''} :</span>
+                    <span>{full(p.original_amount, p.currency_code)}</span>
+                  </div>
+                ))}
+                {cashChange > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontWeight: 700, color: '#000' }}>
+                    <span>Rendu :</span><span>= {full(cashChange, changeCurrency)}</span>
+                  </div>
+                )}
+                <div style={{ border: '2px solid #000', textAlign: 'center', fontSize: 11, padding: '6px 8px', margin: '10px 0', textTransform: 'uppercase', color: '#000' }}>
+                  Vérifier le reçu car la marchandise vendue n’est ni échangée ni remboursée
+                </div>
+                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 13, padding: '4px 0', color: '#000' }}>
+                  {footerText}
+                </div>
+              </div>
+
+              {error && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-sm text-red-700" role="alert">{error}</p>}
+            </div>
+
+            <div className="shrink-0 flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setStep('payment')}
+                disabled={loading}
+                className="btn-secondary"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Modifier
+              </button>
+              <LoadingButton
+                onClick={handleConfirm}
+                loading={loading}
+                loadingText="Validation…"
+                disabled={!canContinue}
+                className="btn-primary flex-1"
+              >
+                <Check className="w-4 h-4" />
+                Confirmer et valider
+              </LoadingButton>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
-
 }
 
 function CustomerPickerModal({
