@@ -1,12 +1,83 @@
 import { PGlite } from '@electric-sql/pglite';
+import { pgliteAssets } from 'virtual:pglite-assets';
 
 /** OID PostgreSQL du type NUMERIC. PGlite le renvoie en texte par défaut ; tout le code de l'application attend un nombre. */
 const PG_NUMERIC_OID = 1700;
 
 // Incrémenter cette valeur pour rejouer le schéma/les migrations une seule fois par appareil.
-const SCHEMA_VERSION = '2026-10-30.2';
+const SCHEMA_VERSION = '2026-12-22.1';
 
 let dbPromise: Promise<PGlite> | null = null;
+let preloadedAssetsPromise: Promise<{ wasmModule: WebAssembly.Module; fsBundle: Blob }> | null = null;
+
+function isTransientFetchError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /failed to fetch|networkerror|load failed|network request failed/i.test(msg);
+}
+
+async function fetchBinaryWithRetry(url: string, label: string, attempts = 3): Promise<ArrayBuffer> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const response = await fetch(url, { credentials: 'same-origin' });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} lors du chargement de ${label}`);
+      }
+      return await response.arrayBuffer();
+    } catch (error) {
+      lastError = error;
+      if (i < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)));
+      }
+    }
+  }
+  throw lastError;
+}
+
+function loadPreloadedPgliteAssets(): Promise<{ wasmModule: WebAssembly.Module; fsBundle: Blob }> | null {
+  if (!pgliteAssets.wasmUrl || !pgliteAssets.dataUrl) return null;
+  if (!preloadedAssetsPromise) {
+    const wasmUrl = pgliteAssets.wasmUrl;
+    const dataUrl = pgliteAssets.dataUrl;
+    preloadedAssetsPromise = Promise.all([
+      fetchBinaryWithRetry(wasmUrl, 'postgres.wasm').then((buf) => WebAssembly.compile(buf)),
+      fetchBinaryWithRetry(dataUrl, 'postgres.data').then((buf) => new Blob([buf], { type: 'application/octet-stream' })),
+    ])
+      .then(([wasmModule, fsBundle]) => ({ wasmModule, fsBundle }))
+      .catch((error) => {
+        preloadedAssetsPromise = null;
+        throw error;
+      });
+  }
+  return preloadedAssetsPromise;
+}
+
+async function createPgliteDb(): Promise<PGlite> {
+  const parsers = { [PG_NUMERIC_OID]: (value: string) => parseFloat(value) };
+  const preloaded = loadPreloadedPgliteAssets();
+  if (preloaded) {
+    const { wasmModule, fsBundle } = await preloaded;
+    const db = new PGlite('idb://teleboutik-db', { parsers, wasmModule, fsBundle });
+    await db.waitReady;
+    return db;
+  }
+
+  // En production, Vite regroupe postgres.wasm / postgres.data sous /assets/.
+  // On retente une fois en cas de coupure réseau transitoire au chargement.
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const db = new PGlite('idb://teleboutik-db', { parsers });
+      await db.waitReady;
+      return db;
+    } catch (error) {
+      lastError = error;
+      if (!isTransientFetchError(error) || attempt >= 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    }
+  }
+  throw lastError;
+}
 
 /**
  * Ouverture unique et partagée : tous les appelants concurrents (React StrictMode, sync, pages)
@@ -26,8 +97,15 @@ function getRawDb(): Promise<PGlite> {
 async function openDb(): Promise<PGlite> {
   // Les montants sont en NUMERIC(14,2) : on les relit en nombre JS (sinon PGlite renvoie une chaîne).
   // 14 chiffres dont 2 décimales (< 10^12) restent exactement représentables en double.
-  const db = new PGlite('idb://teleboutik-db', { parsers: { [PG_NUMERIC_OID]: (value: string) => parseFloat(value) } });
-  await db.waitReady;
+  let db: PGlite;
+  try {
+    db = await createPgliteDb();
+  } catch (error) {
+    if (isTransientFetchError(error)) {
+      throw new Error('Impossible de télécharger le moteur de base locale (connexion interrompue). Vérifiez votre réseau puis appuyez sur Réessayer.');
+    }
+    throw error;
+  }
 
   await db.exec(`CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`);
   const versionRow = await db.query<{ value: string }>("SELECT value FROM app_meta WHERE key = 'schema_version'");
@@ -680,6 +758,12 @@ async function openDb(): Promise<PGlite> {
 async function ensureCriticalColumns(db: PGlite): Promise<void> {
   await db.exec(`
     ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS closing_detail TEXT;
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_ref TEXT NOT NULL DEFAULT '';
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_hash TEXT NOT NULL DEFAULT '';
+    ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_name TEXT NOT NULL DEFAULT '';
+    ALTER TABLE airtel_transactions ADD COLUMN IF NOT EXISTS customer_id TEXT;
+    ALTER TABLE telecom_transactions ADD COLUMN IF NOT EXISTS customer_id TEXT;
+    ALTER TABLE telecom_transactions ADD COLUMN IF NOT EXISTS customer_name TEXT NOT NULL DEFAULT '';
   `);
 }
 

@@ -1,10 +1,10 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RadioTower, Ban, CheckCircle2, AlertTriangle, Printer, RotateCcw, X, PlusCircle } from 'lucide-react';
+import { RadioTower, Ban, CheckCircle2, AlertTriangle, Printer, RotateCcw, X, PlusCircle, Calendar } from 'lucide-react';
 import { getDb, query, queryOne, execute, generateId, now } from '../db/localDb';
 import { addAuditLog } from '../db/audit';
 import { scheduleLocalTableSync } from '../db/syncEngine';
 import { useAuth } from '../context/AuthContext';
-import { formatCurrency, formatDate, formatDateTime, todayStr } from '../lib/utils';
+import { formatCurrency, formatDate, formatDateTime, todayStr, canBackdateSale, toLubumbashiDateTimeInput, fromLubumbashiDateTimeInput, parseStoredDate } from '../lib/utils';
 import { useSync } from '../context/SyncContext';
 import ServiceHistoryBar from '../components/ServiceHistoryBar';
 import type { CashSession, TelecomTransaction } from '../types';
@@ -87,6 +87,10 @@ export default function TelecomSalesPage() {
   const [stockModalBusy, setStockModalBusy] = useState(false);
   const [stockModalError, setStockModalError] = useState('');
   const [stockSoldCounts, setStockSoldCounts] = useState<Record<'units' | 'data_bundle', number>>({ units: 0, data_bundle: 0 });
+  const [backdateEnabled, setBackdateEnabled] = useState(false);
+  const [customDateInput, setCustomDateInput] = useState(() => toLubumbashiDateTimeInput());
+  const [backdateReason, setBackdateReason] = useState('');
+  const [backdatingRow, setBackdatingRow] = useState<TelecomTransaction | null>(null);
 
   const load = useCallback(async () => {
     if (!user || !store) return;
@@ -132,6 +136,7 @@ export default function TelecomSalesPage() {
   const margin = Number(saleAmount || 0) - Number(costAmount || 0);
   if (!user || !store) return null;
   if (!['owner', 'manager', 'seller'].includes(user.role)) return <div className="card p-6">Accès réservé au propriétaire, au gérant et aux agents de vente.</div>;
+  const canBackdate = canBackdateSale(user.role);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -150,7 +155,23 @@ export default function TelecomSalesPage() {
     const stockRow = await queryOne<{ id: string; quantity: number }>('SELECT id, quantity FROM telecom_stock WHERE store_id = $1 AND service_type = $2 AND operator = $3', [store.id, serviceType, operator]);
     if (!stockRow || Number(stockRow.quantity) < quantity) { setError(`Stock ${serviceType === 'units' ? 'unités' : 'Megas'} insuffisant. Disponible : ${Number(stockRow?.quantity ?? 0).toLocaleString('fr-FR')} unités.`); return; }
     if (await queryOne<{ id: string }>('SELECT id FROM telecom_transactions WHERE reference = $1', [ref])) { setError('Cette référence existe déjà. Vérifie le reçu de l’opérateur.'); return; }
-    const id = generateId(); const timestamp = now(); const incomingId = generateId();
+    let timestamp = now();
+    let isBackdated = false;
+    let trimmedBackdateReason = '';
+    if (backdateEnabled) {
+      if (!canBackdate) { setError('Seul le propriétaire est autorisé à antidater une vente.'); return; }
+      try {
+        const utc = fromLubumbashiDateTimeInput(customDateInput);
+        const parsed = parseStoredDate(utc);
+        if (Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() < 2000) { setError('La date doit être valide et postérieure à l’an 2000.'); return; }
+        if (parsed.getTime() > Date.now() + 120000) { setError('Une vente ne peut pas être datée dans le futur.'); return; }
+        timestamp = utc;
+      } catch (e) { setError(e instanceof Error ? e.message : 'Date personnalisée invalide.'); return; }
+      trimmedBackdateReason = backdateReason.trim();
+      if (!trimmedBackdateReason) { setError('Indiquez un motif obligatoire pour antidater cette vente.'); return; }
+      isBackdated = true;
+    }
+    const id = generateId(); const incomingId = generateId();
     try {
       const db = await getDb();
       await db.exec('BEGIN');
@@ -160,16 +181,17 @@ export default function TelecomSalesPage() {
         await db.query(sql, [incomingId, session.id, paymentMethod, sale, 'in', id, user.id, `Vente ${serviceType === 'units' ? 'unités' : 'Megas'} ${operator.toUpperCase()} - paiement client`, timestamp, currency]);
         const currentStock = await db.query<{ quantity: number }>('SELECT quantity FROM telecom_stock WHERE id = $1', [stockRow.id]);
         if (Number(currentStock.rows[0]?.quantity ?? 0) < quantity) throw new Error('Le stock vient de changer et est insuffisant. Actualise la page avant de réessayer.');
-        await db.query('UPDATE telecom_stock SET quantity = quantity - $1, updated_at = $2 WHERE id = $3 AND quantity >= $1', [quantity, timestamp, stockRow.id]);
+        await db.query('UPDATE telecom_stock SET quantity = quantity - $1, updated_at = $2 WHERE id = $3 AND quantity >= $1', [quantity, now(), stockRow.id]);
         await db.exec('COMMIT');
       } catch (err) { await db.exec('ROLLBACK'); throw err; }
       for (const [table, recordId] of [['telecom_transactions', id], ['cash_movements', incomingId], ['telecom_stock', stockRow.id]]) {
         await db.query("INSERT INTO app_meta (key, value) VALUES ($1, 'upsert') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [`cloud_pending:${table}:${recordId}`]);
         scheduleLocalTableSync(table, recordId);
       }
-      await addAuditLog(user, 'telecom_transaction', 'create', null, { id, serviceType, operator, faceValue: face, costAmount: cost, saleAmount: sale, currency, reference: ref, cashSessionId: session.id });
+      await addAuditLog(user, 'telecom_transaction', 'create', null, { id, serviceType, operator, faceValue: face, costAmount: cost, saleAmount: sale, currency, reference: ref, cashSessionId: session.id, created_at: timestamp, ...(isBackdated ? { backdated: true, backdate_reason: trimmedBackdateReason } : {}) });
       setSuccess(`Vente enregistrée. Marge brute estimée : ${formatCurrency(sale - cost, currency)}. Référence : ${ref}`);
       setPhone(''); setCustomerNameInput(''); setCustomer(null); setServiceName(''); setFaceValue(''); setCostAmount(''); setSaleAmount(''); setReference(''); setNotes('');
+      setBackdateEnabled(false); setBackdateReason(''); setCustomDateInput(toLubumbashiDateTimeInput());
       await load();
       const saved = await queryOne<TelecomTransaction>('SELECT * FROM telecom_transactions WHERE id = $1', [id]);
       if (saved) setReceipt(await buildTelecomReceipt(saved)); // la vente est déjà enregistrée : le reçu s’ouvre pour impression
@@ -332,6 +354,42 @@ export default function TelecomSalesPage() {
         <label className="text-sm font-medium text-slate-700">Mode de paiement reçu<select className="input mt-1" value={paymentMethod} onChange={e => setPaymentMethod(e.target.value as PaymentMethod)}>{paymentOptions.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}</select></label>
         <label className="text-sm font-medium text-slate-700">Référence (facultatif)<input className="input mt-1 font-mono" value={reference} onChange={e => setReference(e.target.value)} maxLength={100} placeholder="Générée automatiquement si vide" /></label>
       </div>
+      {canBackdate && (
+        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-semibold text-slate-800">
+            <span className="flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 text-amber-600" />
+              Antidater la vente (Propriétaire)
+            </span>
+            <input
+              type="checkbox"
+              checked={backdateEnabled}
+              onChange={(e) => setBackdateEnabled(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-primary-600"
+            />
+          </label>
+          {backdateEnabled && (
+            <div className="grid gap-3 pt-1 sm:grid-cols-2">
+              <input
+                type="datetime-local"
+                value={customDateInput}
+                max={toLubumbashiDateTimeInput()}
+                onChange={(e) => setCustomDateInput(e.target.value)}
+                aria-label="Date et heure personnalisées de la vente"
+                className="input tabular-nums"
+              />
+              <input
+                type="text"
+                value={backdateReason}
+                onChange={(e) => setBackdateReason(e.target.value)}
+                placeholder="Motif obligatoire (ex. Vente du mois passé)"
+                maxLength={200}
+                className="input"
+              />
+            </div>
+          )}
+        </div>
+      )}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className={`text-sm font-semibold tabular-nums ${margin < 0 ? 'text-error-600' : 'text-success-600'}`}>Marge brute estimée : {formatCurrency(margin, currency)}<span className="block text-xs font-normal text-slate-500">Calcul : prix reçu − coût d’achat. Le nombre d’unités vendu est déduit du stock unités/Megas, séparément du solde e-float Airtel.</span></p><LoadingButton className="btn-primary" type="submit" loading={busy} loadingText="Enregistrement…" disabled={!session}>Enregistrer la vente</LoadingButton></div>
       {!session && <p className="mt-3 text-xs text-amber-700">Ouvre une session de caisse pour enregistrer une vente.</p>}
     </form>
@@ -342,8 +400,20 @@ export default function TelecomSalesPage() {
         filter={statusFilter} onFilter={(v) => setStatusFilter(v as 'all' | 'completed' | 'cancelled')}
         filters={[{ value: 'all', label: 'Toutes' }, { value: 'completed', label: 'Réussies' }, { value: 'cancelled', label: 'Annulées' }]}
       />
-      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="px-4 py-2.5 text-left">Date</th><th className="px-4 py-2.5 text-left">Type / opérateur</th><th className="px-4 py-2.5 text-left">Client</th><th className="px-4 py-2.5 text-left">Vendeur</th><th className="px-4 py-2.5 text-left">Référence</th><th className="px-4 py-2.5 text-right">Coût</th><th className="px-4 py-2.5 text-right">Vente</th><th className="px-4 py-2.5 text-right">Marge</th><th className="px-4 py-2.5 text-left">Statut</th><th className="px-4 py-2.5 text-center">Action</th></tr></thead><tbody>{visibleRows.map(r => <tr key={r.id}><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(r.created_at)}</td><td className="px-4 py-2.5"><span className="font-medium text-slate-900">{r.service_type === 'units' ? 'Unités' : 'Megas / Data'}</span><div className="text-xs text-slate-500">{labelOperator(r.operator)} · {r.service_name}</div></td><td className="whitespace-nowrap px-4 py-2.5">{r.customer_name && <span className="block font-medium text-slate-900">{r.customer_name}</span>}<span className="font-mono text-xs text-slate-500">{r.customer_phone}</span></td><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600">{r.agent_name || '—'}</td><td className="px-4 py-2.5 font-mono text-xs text-slate-700">{r.reference}</td><td className="whitespace-nowrap px-4 py-2.5 text-right text-slate-600 tabular-nums">{formatCurrency(r.cost_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">{formatCurrency(r.sale_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-success-600 tabular-nums">{formatCurrency(r.sale_amount - r.cost_amount, r.currency_code)}</td><td className="px-4 py-2.5">{r.status === 'cancelled' ? <><span className="badge-error">Annulée</span>{r.cancel_reason && <div className="mt-0.5 text-xs text-slate-400">{r.cancel_reason}</div>}</> : <span className="badge-success">Réussie</span>}</td><td className="whitespace-nowrap px-4 py-2.5 text-center"><div className="inline-flex items-center gap-2"><button type="button" onClick={() => void buildTelecomReceipt(r).then(setReceipt)} className="text-xs font-semibold text-primary-700 hover:underline"><Printer className="mr-1 inline h-3.5 w-3.5"/>Reçu</button>{r.status === 'completed' && ['owner','manager'].includes(user.role) && <button type="button" disabled={busy} onClick={() => void cancel(r)} className="text-xs font-semibold text-error-600 hover:underline disabled:opacity-50"><Ban className="mr-1 inline h-3.5 w-3.5"/>Annuler</button>}</div></td></tr>)}{visibleRows.length === 0 && <tr><td colSpan={10} className="p-10 text-center text-sm text-slate-400">Aucune recharge à afficher.</td></tr>}</tbody></table></div></div>
+      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="px-4 py-2.5 text-left">Date</th><th className="px-4 py-2.5 text-left">Type / opérateur</th><th className="px-4 py-2.5 text-left">Client</th><th className="px-4 py-2.5 text-left">Vendeur</th><th className="px-4 py-2.5 text-left">Référence</th><th className="px-4 py-2.5 text-right">Coût</th><th className="px-4 py-2.5 text-right">Vente</th><th className="px-4 py-2.5 text-right">Marge</th><th className="px-4 py-2.5 text-left">Statut</th><th className="px-4 py-2.5 text-center">Action</th></tr></thead><tbody>{visibleRows.map(r => <tr key={r.id}><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(r.created_at)}</td><td className="px-4 py-2.5"><span className="font-medium text-slate-900">{r.service_type === 'units' ? 'Unités' : 'Megas / Data'}</span><div className="text-xs text-slate-500">{labelOperator(r.operator)} · {r.service_name}</div></td><td className="whitespace-nowrap px-4 py-2.5">{r.customer_name && <span className="block font-medium text-slate-900">{r.customer_name}</span>}<span className="font-mono text-xs text-slate-500">{r.customer_phone}</span></td><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600">{r.agent_name || '—'}</td><td className="px-4 py-2.5 font-mono text-xs text-slate-700">{r.reference}</td><td className="whitespace-nowrap px-4 py-2.5 text-right text-slate-600 tabular-nums">{formatCurrency(r.cost_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">{formatCurrency(r.sale_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-success-600 tabular-nums">{formatCurrency(r.sale_amount - r.cost_amount, r.currency_code)}</td><td className="px-4 py-2.5">{r.status === 'cancelled' ? <><span className="badge-error">Annulée</span>{r.cancel_reason && <div className="mt-0.5 text-xs text-slate-400">{r.cancel_reason}</div>}</> : <span className="badge-success">Réussie</span>}</td><td className="whitespace-nowrap px-4 py-2.5 text-center"><div className="inline-flex items-center gap-2"><button type="button" onClick={() => void buildTelecomReceipt(r).then(setReceipt)} className="text-xs font-semibold text-primary-700 hover:underline"><Printer className="mr-1 inline h-3.5 w-3.5"/>Reçu</button>{canBackdate && r.status !== 'cancelled' && <button type="button" onClick={() => setBackdatingRow(r)} title="Modifier la date (antidater)" className="text-xs font-semibold text-amber-700 hover:underline"><Calendar className="mr-1 inline h-3.5 w-3.5"/>Antidater</button>}{r.status === 'completed' && ['owner','manager'].includes(user.role) && <button type="button" disabled={busy} onClick={() => void cancel(r)} className="text-xs font-semibold text-error-600 hover:underline disabled:opacity-50"><Ban className="mr-1 inline h-3.5 w-3.5"/>Annuler</button>}</div></td></tr>)}{visibleRows.length === 0 && <tr><td colSpan={10} className="p-10 text-center text-sm text-slate-400">Aucune recharge à afficher.</td></tr>}</tbody></table></div></div>
     {receipt && <ServiceReceiptModal input={receipt} onClose={() => setReceipt(null)} />}
+    {backdatingRow && (
+      <BackdateTelecomModal
+        row={backdatingRow}
+        onClose={() => setBackdatingRow(null)}
+        onSaved={async (updated, openReceipt) => {
+          setBackdatingRow(null);
+          setSuccess(`Date de la vente ${updated.reference} modifiée au ${formatDateTime(updated.created_at)}.`);
+          await load();
+          if (openReceipt) setReceipt(await buildTelecomReceipt(updated));
+        }}
+      />
+    )}
     {showStockModal && (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={() => { if (!stockModalBusy) setShowStockModal(false); }}>
         <form onSubmit={saveTelecomStock} onClick={(e) => e.stopPropagation()} className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in">
@@ -443,4 +513,194 @@ export default function TelecomSalesPage() {
       </div>
     )}
   </div>;
+}
+
+function BackdateTelecomModal({
+  row,
+  onClose,
+  onSaved,
+}: {
+  row: TelecomTransaction;
+  onClose: () => void;
+  onSaved: (updated: TelecomTransaction, openReceipt: boolean) => void | Promise<void>;
+}) {
+  const { user } = useAuth();
+  const [dateInput, setDateInput] = useState(() => toLubumbashiDateTimeInput(row.created_at));
+  const [reason, setReason] = useState('');
+  const [openReceiptAfter, setOpenReceiptAfter] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const maxDateInput = toLubumbashiDateTimeInput();
+
+  const handleSave = async () => {
+    if (!user) return;
+    if (user.role !== 'owner') {
+      setError('Seul le propriétaire est autorisé à antidater un reçu.');
+      return;
+    }
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      setError('Le motif de modification de la date est obligatoire.');
+      return;
+    }
+    let utcDate = '';
+    try {
+      utcDate = fromLubumbashiDateTimeInput(dateInput);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Date et heure invalides.');
+      return;
+    }
+    const parsed = parseStoredDate(utcDate);
+    if (Number.isNaN(parsed.getTime()) || parsed.getUTCFullYear() < 2000) {
+      setError('La date doit être valide et postérieure à l’an 2000.');
+      return;
+    }
+    if (parsed.getTime() > Date.now() + 120000) {
+      setError('Un reçu ne peut pas être daté dans le futur.');
+      return;
+    }
+    if (utcDate === row.created_at) {
+      setError('La nouvelle date est identique à la date actuelle du reçu.');
+      return;
+    }
+
+    setError('');
+    setSaving(true);
+    try {
+      const db = await getDb();
+      let cashIds: string[] = [];
+      await db.exec('BEGIN');
+      try {
+        const current = await db.query<{ id: string; status: string }>('SELECT id, status FROM telecom_transactions WHERE id = $1', [row.id]);
+        if (!current.rows[0]) throw new Error('Vente introuvable.');
+        if (current.rows[0].status === 'cancelled') throw new Error('Une vente annulée ne peut pas être antidatée.');
+        await db.query('UPDATE telecom_transactions SET created_at = $1 WHERE id = $2', [utcDate, row.id]);
+        const cashRows = await db.query<{ id: string }>(
+          "SELECT id FROM cash_movements WHERE reference_type = 'telecom_transaction' AND reference_id = $1",
+          [row.id]
+        );
+        cashIds = cashRows.rows.map((r) => r.id);
+        if (cashIds.length > 0) {
+          await db.query(
+            "UPDATE cash_movements SET created_at = $1 WHERE reference_type = 'telecom_transaction' AND reference_id = $2",
+            [utcDate, row.id]
+          );
+        }
+        await db.exec('COMMIT');
+      } catch (err) {
+        await db.exec('ROLLBACK');
+        throw err;
+      }
+
+      for (const [table, recordId] of [
+        ['telecom_transactions', row.id] as const,
+        ...cashIds.map((cid) => ['cash_movements', cid] as const),
+      ]) {
+        await db.query(
+          "INSERT INTO app_meta (key, value) VALUES ($1, 'upsert') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+          [`cloud_pending:${table}:${recordId}`]
+        );
+        scheduleLocalTableSync(table, recordId);
+      }
+
+      const updated: TelecomTransaction = { ...row, created_at: utcDate };
+      await addAuditLog(
+        user,
+        'telecom_transaction',
+        'backdate',
+        row,
+        { ...updated, previous_created_at: row.created_at, reason: trimmedReason }
+      );
+      await onSaved(updated, openReceiptAfter);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossible de modifier la date du reçu.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={() => { if (!saving) onClose(); }}>
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900">Antidater le reçu {row.service_type === 'units' ? 'unités' : 'Megas'}</h2>
+            <p className="font-mono text-xs text-slate-500">{row.reference}</p>
+          </div>
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Client :</span>
+              <strong className="text-slate-900">{row.customer_name || row.customer_phone || 'Client comptoir'}</strong>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Date actuelle :</span>
+              <span className="font-semibold text-slate-800 tabular-nums">{formatDateTime(row.created_at)}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Montant :</span>
+              <span className="font-bold text-slate-900 tabular-nums">{formatCurrency(row.sale_amount, row.currency_code)}</span>
+            </div>
+          </div>
+
+          <div>
+            <label className="label">Nouvelle date et heure du reçu</label>
+            <input
+              type="datetime-local"
+              value={dateInput}
+              max={maxDateInput}
+              onChange={(e) => { setDateInput(e.target.value); setError(''); }}
+              className="input tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label className="label">Motif obligatoire (enregistré dans l’audit)</label>
+            <input
+              type="text"
+              value={reason}
+              onChange={(e) => { setReason(e.target.value); setError(''); }}
+              placeholder="Ex. Facture unités du mois passé à envoyer au client"
+              maxLength={200}
+              className="input"
+            />
+          </div>
+
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+            Réservé au propriétaire : la date du reçu et de son écriture de caisse sera mise à jour, avec trace obligatoire dans l’audit.
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={openReceiptAfter}
+              onChange={(e) => setOpenReceiptAfter(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-primary-600"
+            />
+            Ouvrir le reçu juste après pour l’envoyer ou l’imprimer
+          </label>
+
+          {error && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs font-medium text-red-700" role="alert">{error}</p>}
+
+          <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+            <button type="button" onClick={onClose} disabled={saving} className="btn-secondary">Annuler</button>
+            <LoadingButton
+              onClick={handleSave}
+              loading={saving}
+              loadingText="Enregistrement…"
+              disabled={!dateInput || !reason.trim()}
+              className="btn-primary"
+            >
+              Enregistrer la date
+            </LoadingButton>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }

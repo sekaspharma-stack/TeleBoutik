@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Search, Receipt, Eye, X, Ban, ScanLine, ShieldCheck, ShieldAlert, ShieldQuestion, FileText, Calendar } from 'lucide-react';
 import { query } from '../db/localDb';
 import { useAuth } from '../context/AuthContext';
+import { useSync } from '../context/SyncContext';
 import { formatCurrency, formatDate, todayStr, formatDateTime, paymentLabel, canSeeMargin, canCancelSale, canBackdateSale, toLubumbashiDateTimeInput, fromLubumbashiDateTimeInput } from '../lib/utils';
 import { cancelSale, backdateSale, getSaleLines, getSalePayments } from '../db/saleService';
 import { approveOwnerSensitiveAction } from '../db/operations';
@@ -21,23 +22,31 @@ export default function SalesPage() {
   const [checkResult, setCheckResult] = useState<ReceiptVerification | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [backdatingSale, setBackdatingSale] = useState<Sale | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const dataVersion = useSync((s) => s.dataVersion);
 
   const loadSales = useCallback(async () => {
     if (!store) return;
-    let sql = `SELECT s.*, COALESCE(NULLIF(s.customer_name, ''), c.name, '') AS customer_name
-               FROM sales s
-               LEFT JOIN customers c ON c.id = s.customer_id
-               WHERE s.store_id = $1`;
-    const params: unknown[] = [store.id];
-    if (filter !== 'all') {
-      sql += ` AND s.status = $2`;
-      params.push(filter);
+    setLoadError('');
+    try {
+      let sql = `SELECT s.*, COALESCE(NULLIF(s.customer_name, ''), c.name, '') AS customer_name
+                 FROM sales s
+                 LEFT JOIN customers c ON c.id = s.customer_id
+                 WHERE s.store_id = $1`;
+      const params: unknown[] = [store.id];
+      if (filter !== 'all') {
+        sql += ` AND s.status = $2`;
+        params.push(filter);
+      }
+      sql += ` ORDER BY s.sale_date DESC LIMIT 200`;
+      setSales(await query<Sale>(sql, params));
+    } catch (err) {
+      console.error('Erreur chargement des ventes :', err);
+      setLoadError(err instanceof Error ? err.message : 'Impossible de charger les ventes.');
     }
-    sql += ` ORDER BY s.sale_date DESC LIMIT 200`;
-    setSales(await query<Sale>(sql, params));
   }, [store, filter]);
 
-  useEffect(() => { loadSales(); }, [loadSales]);
+  useEffect(() => { void loadSales(); }, [loadSales, dataVersion]);
 
   if (!user || !store) return null;
   const showMargin = canSeeMargin(user.role);
@@ -71,6 +80,12 @@ export default function SalesPage() {
           </p>
         </div>
       </div>
+
+      {loadError && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-700" role="alert">
+          Impossible de charger les ventes : {loadError}
+        </div>
+      )}
 
       <div className="card p-4">
         <div className="mb-2.5 flex items-center gap-2.5">

@@ -11,3 +11,10 @@ interface ImportMetaEnv {
 }
 
 interface ImportMeta { readonly env: ImportMetaEnv; }
+
+declare module 'virtual:pglite-assets' {
+  export const pgliteAssets: {
+    wasmUrl: string | null;
+    dataUrl: string | null;
+  };
+}
