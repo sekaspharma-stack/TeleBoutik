@@ -74,8 +74,12 @@ export const useAuth = create<AuthState>((set, get) => ({
       await execute('UPDATE users SET pin = $1 WHERE id = $2', [await hashPin(pin), found.id]);
     }
     // L'empreinte du PIN n'a aucune raison de rester en mémoire pendant la session.
-    set({ user: { ...found, pin: '' }, loginTime: Date.now() });
-    await addAuditLog(found, 'auth', 'login');
+    let currentStore = get().store;
+    if (!currentStore) {
+      currentStore = await queryOne<Store>('SELECT * FROM stores LIMIT 1');
+    }
+    set({ user: { ...found, pin: '' }, store: currentStore ?? null, loginTime: Date.now() });
+    try { await addAuditLog(found, 'auth', 'login'); } catch (e) { console.warn('Audit de connexion impossible :', e); }
     return { ok: true };
   },
 

@@ -23,32 +23,59 @@ export default function SalesPage() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [backdatingSale, setBackdatingSale] = useState<Sale | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [showAllStores, setShowAllStores] = useState(false);
+  const [otherStoreSalesCount, setOtherStoreSalesCount] = useState(0);
   const dataVersion = useSync((s) => s.dataVersion);
 
   const loadSales = useCallback(async () => {
-    if (!store) return;
+    if (!store) { setLoading(false); return; }
     setLoadError('');
+    setLoading(true);
     try {
+      const params: unknown[] = [];
       let sql = `SELECT s.*, COALESCE(NULLIF(s.customer_name, ''), c.name, '') AS customer_name
                  FROM sales s
                  LEFT JOIN customers c ON c.id = s.customer_id
-                 WHERE s.store_id = $1`;
-      const params: unknown[] = [store.id];
+                 WHERE 1=1`;
+      if (!showAllStores) {
+        params.push(store.id);
+        sql += ` AND s.store_id = $${params.length}`;
+      }
       if (filter !== 'all') {
-        sql += ` AND s.status = $2`;
         params.push(filter);
+        sql += ` AND s.status = $${params.length}`;
       }
       sql += ` ORDER BY s.sale_date DESC LIMIT 200`;
-      setSales(await query<Sale>(sql, params));
+      const rows = await query<Sale>(sql, params);
+      setSales(rows);
+
+      if (!showAllStores && rows.length === 0) {
+        const totalRow = await query<{ count: number | string }>('SELECT COUNT(*) AS count FROM sales');
+        const totalCount = Number(totalRow[0]?.count ?? 0);
+        setOtherStoreSalesCount(totalCount);
+      } else {
+        setOtherStoreSalesCount(0);
+      }
     } catch (err) {
       console.error('Erreur chargement des ventes :', err);
       setLoadError(err instanceof Error ? err.message : 'Impossible de charger les ventes.');
+    } finally {
+      setLoading(false);
     }
-  }, [store, filter]);
+  }, [store, filter, showAllStores]);
 
   useEffect(() => { void loadSales(); }, [loadSales, dataVersion]);
 
-  if (!user || !store) return null;
+  if (!user) return null;
+  if (!store) {
+    return (
+      <div className="card p-6 text-center space-y-2">
+        <p className="font-display text-base font-bold text-slate-900">Boutique introuvable</p>
+        <p className="text-sm text-slate-500">Aucune boutique active n’est chargée dans la base locale.</p>
+      </div>
+    );
+  }
   const showMargin = canSeeMargin(user.role);
   const canCancel = canCancelSale(user.role);
   const canBackdate = canBackdateSale(user.role);
@@ -60,15 +87,15 @@ export default function SalesPage() {
     const rawNeedle = search.toLowerCase();
     const compactNeedle = rawNeedle.replace(/\s/g, '');
     return (
-      s.ticket_number.toLowerCase().includes(compactNeedle) ||
-      (s.receipt_ref ?? '').toLowerCase().includes(compactNeedle) ||
-      (s.customer_name ?? '').toLowerCase().includes(rawNeedle)
+      String(s.ticket_number ?? '').toLowerCase().includes(compactNeedle) ||
+      String(s.receipt_ref ?? '').toLowerCase().includes(compactNeedle) ||
+      String(s.customer_name ?? '').toLowerCase().includes(rawNeedle)
     );
   });
 
   const todaySales = sales.filter((s) => s.status === 'completed' && formatDate(s.sale_date, 'yyyy-MM-dd') === todayStr());
-  const todayUSD = todaySales.filter((s) => (s.currency_code || currency) === 'USD').reduce((sum, s) => sum + s.total, 0);
-  const todayCDF = todaySales.filter((s) => (s.currency_code || currency) === 'CDF').reduce((sum, s) => sum + s.total, 0);
+  const todayUSD = todaySales.filter((s) => (s.currency_code || currency) === 'USD').reduce((sum, s) => sum + Number(s.total ?? 0), 0);
+  const todayCDF = todaySales.filter((s) => (s.currency_code || currency) === 'CDF').reduce((sum, s) => sum + Number(s.total ?? 0), 0);
 
   return (
     <div className="space-y-4">
@@ -84,6 +111,19 @@ export default function SalesPage() {
       {loadError && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-700" role="alert">
           Impossible de charger les ventes : {loadError}
+        </div>
+      )}
+
+      {otherStoreSalesCount > 0 && !showAllStores && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+          <span>
+            {otherStoreSalesCount} vente{otherStoreSalesCount > 1 ? 's' : ''} existe{otherStoreSalesCount > 1 ? 'nt' : ''} dans la base locale mais sous un autre identifiant de boutique.
+          </span>
+          {user.role === 'owner' && (
+            <button type="button" onClick={() => setShowAllStores(true)} className="btn-secondary btn-sm shrink-0">
+              Afficher toutes les ventes
+            </button>
+          )}
         </div>
       )}
 
@@ -172,7 +212,7 @@ export default function SalesPage() {
                   </span>
                 </td>
                 <td className="px-4 py-2.5 text-center">
-                  <div className="inline-flex items-center gap-1">
+                  <div className="inline-flex items-center gap-1.5">
                     <button type="button" onClick={() => setReceiptId(sale.id)} title="Voir le reçu" aria-label="Voir le reçu" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-primary-600">
                       <FileText className="w-4 h-4" />
                     </button>
@@ -185,9 +225,9 @@ export default function SalesPage() {
                         onClick={() => setBackdatingSale(sale)}
                         title="Modifier la date (antidater)"
                         aria-label="Modifier la date du ticket"
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-amber-700"
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200"
                       >
-                        <Calendar className="w-4 h-4" />
+                        <Calendar className="w-3.5 h-3.5" /> Antidater
                       </button>
                     )}
                     {canCancel && sale.status === 'completed' && (
@@ -227,7 +267,10 @@ export default function SalesPage() {
             ))}
           </tbody>
         </table>
-        {filtered.length === 0 && (
+        {loading && (
+          <div className="p-8 text-center text-sm text-slate-500">Chargement des ventes…</div>
+        )}
+        {!loading && filtered.length === 0 && (
           <div className="p-10 text-center text-sm text-slate-400">
             <Receipt className="mx-auto mb-2 h-9 w-9 opacity-30" />
             Aucune vente correspondante

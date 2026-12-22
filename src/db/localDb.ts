@@ -5,7 +5,7 @@ import { pgliteAssets } from 'virtual:pglite-assets';
 const PG_NUMERIC_OID = 1700;
 
 // Incrémenter cette valeur pour rejouer le schéma/les migrations une seule fois par appareil.
-const SCHEMA_VERSION = '2026-12-22.1';
+const SCHEMA_VERSION = '2026-12-22.2';
 
 let dbPromise: Promise<PGlite> | null = null;
 let preloadedAssetsPromise: Promise<{ wasmModule: WebAssembly.Module; fsBundle: Blob }> | null = null;
@@ -660,28 +660,32 @@ async function openDb(): Promise<PGlite> {
     ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS currency_code TEXT NOT NULL DEFAULT 'USD';
     ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS original_amount NUMERIC(14,2) NOT NULL DEFAULT 0;
     ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS applied_rate NUMERIC(18,6) NOT NULL DEFAULT 1;
-    ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS sale_payments_payment_method_check;
-    ALTER TABLE sale_payments ADD CONSTRAINT sale_payments_payment_method_check CHECK (payment_method IN ('cash','airtel_money','orange_money','mtn_momo','vodacom_money','wave','card','transfer','credit','voucher'));
-    ALTER TABLE cash_movements DROP CONSTRAINT IF EXISTS cash_movements_payment_method_check;
-    ALTER TABLE cash_movements ADD CONSTRAINT cash_movements_payment_method_check CHECK (payment_method IN ('cash','airtel_money','orange_money','mtn_momo','vodacom_money','wave','card','transfer'));
+    DO $$ BEGIN
+      ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS sale_payments_payment_method_check;
+      ALTER TABLE sale_payments ADD CONSTRAINT sale_payments_payment_method_check CHECK (payment_method IN ('cash','airtel_money','orange_money','mtn_momo','vodacom_money','wave','card','transfer','credit','voucher'));
+    EXCEPTION WHEN check_violation THEN
+      RAISE NOTICE 'Contrainte sale_payments_payment_method_check ignorée (anciennes lignes).';
+    END $$;
+    DO $$ BEGIN
+      ALTER TABLE cash_movements DROP CONSTRAINT IF EXISTS cash_movements_payment_method_check;
+      ALTER TABLE cash_movements ADD CONSTRAINT cash_movements_payment_method_check CHECK (payment_method IN ('cash','airtel_money','orange_money','mtn_momo','vodacom_money','wave','card','transfer'));
+    EXCEPTION WHEN check_violation THEN
+      RAISE NOTICE 'Contrainte cash_movements_payment_method_check ignorée (anciennes lignes).';
+    END $$;
     UPDATE cash_movements SET payment_method = 'airtel_money' WHERE movement_type = 'opening' AND payment_method = 'transfer' AND reason LIKE 'Fond virtuel%';
   `);
 
   // v2026-10-28.2 — migrations additives uniquement (aucune donnée existante n'est réécrite).
+  await ensureCriticalColumns(db);
   await db.exec(`
     -- Référence de reçu vérifiable + empreinte d'intégrité
-    ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_ref TEXT NOT NULL DEFAULT '';
-    ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_hash TEXT NOT NULL DEFAULT '';
-    ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_name TEXT NOT NULL DEFAULT '';
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_receipt_ref ON sales(receipt_ref) WHERE receipt_ref <> '';
+    DO $$ BEGIN
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_receipt_ref ON sales(receipt_ref) WHERE receipt_ref <> '';
+    EXCEPTION WHEN unique_violation THEN
+      RAISE NOTICE 'Index unique idx_sales_receipt_ref ignoré (doublons existants).';
+    END $$;
     CREATE INDEX IF NOT EXISTS idx_sale_lines_imei ON sale_lines(imei_unit_id);
     CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock_movements(imei_unit_id);
-    -- Lien avec les clients enregistrés pour les services du shop
-    ALTER TABLE airtel_transactions ADD COLUMN IF NOT EXISTS customer_id TEXT;
-    ALTER TABLE telecom_transactions ADD COLUMN IF NOT EXISTS customer_id TEXT;
-    ALTER TABLE telecom_transactions ADD COLUMN IF NOT EXISTS customer_name TEXT NOT NULL DEFAULT '';
-    -- Détail de clôture de caisse par devise (théorique / compté, espèces et Airtel Money)
-    ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS closing_detail TEXT;
   `);
 
   // Modules opérationnels additionnels : garantie/SAV, dettes, rappels, sauvegardes et multi-boutiques.
@@ -742,8 +746,13 @@ async function openDb(): Promise<PGlite> {
     CREATE INDEX IF NOT EXISTS idx_sales_ticket_number ON sales(ticket_number);
     -- Unicité des tickets au format « AAAAMMJJ-APP-0001 ». Les anciens tickets (« AAAAMMJJ-0042 »), qui peuvent
     -- avoir des doublons, ne sont volontairement pas réécrits : ils restent hors de l'index.
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_ticket_number_unique ON sales(ticket_number)
-      WHERE ticket_number ~ '^[0-9]{8}-[A-Z0-9]{3}-[0-9]{4,}$';
+    -- Si d'anciens doublons existent déjà, on n'empêche jamais l'ouverture de la base locale.
+    DO $$ BEGIN
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_ticket_number_unique ON sales(ticket_number)
+        WHERE ticket_number ~ '^[0-9]{8}-[A-Z0-9]{3}-[0-9]{4,}$';
+    EXCEPTION WHEN unique_violation THEN
+      RAISE NOTICE 'Index unique idx_sales_ticket_number_unique ignoré (doublons existants).';
+    END $$;
   `);
   await migrateSettingsToFixedIds(db);
 

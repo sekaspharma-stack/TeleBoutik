@@ -10,6 +10,7 @@ import FirstRunSetup from './pages/FirstRunSetup';
 import LoginPage from './pages/LoginPage';
 import AppLayout from './components/AppLayout';
 import SyncStatusBar from './components/SyncStatusBar';
+import ErrorBoundary from './components/ErrorBoundary';
 
 // Chargement à la demande : le démarrage ne télécharge plus tous les écrans (ni Recharts) d'un coup.
 const POSPage = lazy(() => import('./pages/POSPage'));
@@ -61,11 +62,12 @@ function PageFallback() {
 function AppRoutes() {
   const { pathname } = useLocation();
   const dataVersion = useSync((state) => state.dataVersion);
-  const stablePages = ['/pos', '/cash', '/telecom-sales', '/airtel-money', '/sim-cards']; // se rechargent eux-mêmes
+  const stablePages = ['/pos', '/cash', '/telecom-sales', '/airtel-money', '/sim-cards', '/sales', '/dashboard']; // se rechargent eux-mêmes
   const refreshKey = stablePages.includes(pathname) ? 'stable' : `v${dataVersion}`;
   return (
-    <Suspense fallback={<PageFallback />}>
-      <Routes key={refreshKey}>
+    <ErrorBoundary scope={`route:${pathname}`} key={pathname}>
+      <Suspense fallback={<PageFallback />}>
+        <Routes key={refreshKey}>
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
       <Route path="/pos" element={<POSPage />} />
       <Route path="/dashboard" element={<DashboardPage />} />
@@ -82,8 +84,9 @@ function AppRoutes() {
       <Route path="/audit" element={<AuditPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="*" element={<Navigate to="/pos" replace />} />
-      </Routes>
-    </Suspense>
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

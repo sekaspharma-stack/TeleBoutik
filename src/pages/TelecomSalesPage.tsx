@@ -94,34 +94,39 @@ export default function TelecomSalesPage() {
 
   const load = useCallback(async () => {
     if (!user || !store) return;
-    const resolved = await resolveWorkingSession(user, store.id);
-    const active = resolved.session;
-    setSession(active);
-    setSessionOptions(resolved.options);
-    // Tout le monde voit toutes les ventes du magasin, avec le nom du vendeur.
-    const history = await query<TelecomTransaction>(
-      'SELECT t.*, u.name AS agent_name FROM telecom_transactions t LEFT JOIN users u ON u.id = t.agent_user_id WHERE t.store_id = $1 ORDER BY t.created_at DESC LIMIT 200',
-      [store.id]
-    );
-    setRows(history);
-    const stockRows = await query<{ service_type: 'units' | 'data_bundle'; quantity: number }>(`SELECT service_type, quantity FROM telecom_stock WHERE store_id = $1 AND operator = 'airtel'`, [store.id]);
-    setUnitStock({ units: Number(stockRows.find(r => r.service_type === 'units')?.quantity ?? 0), data_bundle: Number(stockRows.find(r => r.service_type === 'data_bundle')?.quantity ?? 0) });
-    const countRows = await query<{ service_type: 'units' | 'data_bundle'; n: number | string }>(
-      `SELECT service_type, COUNT(*) AS n FROM telecom_transactions WHERE store_id = $1 AND status = 'completed' GROUP BY service_type`,
-      [store.id]
-    );
-    setStockSoldCounts({
-      units: Number(countRows.find((r) => r.service_type === 'units')?.n ?? 0),
-      data_bundle: Number(countRows.find((r) => r.service_type === 'data_bundle')?.n ?? 0),
-    });
-    if (!active) { setBalances({}); return; }
-    const movements = await query<MovementRow>('SELECT currency_code, payment_method, direction, amount, original_amount FROM cash_movements WHERE cash_session_id = $1', [active.id]);
-    const next: Record<string, number> = {};
-    for (const code of ['USD', 'CDF'] as Currency[]) for (const method of ['cash', 'airtel_money', 'orange_money', 'mtn_momo', 'vodacom_money']) {
-      next[`${method}_${code}`] = movements.filter(m => (m.currency_code || store.currency || 'CDF') === code && m.payment_method === method)
-        .reduce((sum, m) => sum + (m.direction === 'in' ? 1 : -1) * (Number(m.original_amount || 0) || Number(m.amount || 0)), 0);
+    try {
+      const resolved = await resolveWorkingSession(user, store.id);
+      const active = resolved.session;
+      setSession(active);
+      setSessionOptions(resolved.options);
+      // Tout le monde voit toutes les ventes du magasin, avec le nom du vendeur.
+      const history = await query<TelecomTransaction>(
+        'SELECT t.*, u.name AS agent_name FROM telecom_transactions t LEFT JOIN users u ON u.id = t.agent_user_id WHERE t.store_id = $1 ORDER BY t.created_at DESC LIMIT 200',
+        [store.id]
+      );
+      setRows(history);
+      const stockRows = await query<{ service_type: 'units' | 'data_bundle'; quantity: number }>(`SELECT service_type, quantity FROM telecom_stock WHERE store_id = $1 AND operator = 'airtel'`, [store.id]);
+      setUnitStock({ units: Number(stockRows.find(r => r.service_type === 'units')?.quantity ?? 0), data_bundle: Number(stockRows.find(r => r.service_type === 'data_bundle')?.quantity ?? 0) });
+      const countRows = await query<{ service_type: 'units' | 'data_bundle'; n: number | string }>(
+        `SELECT service_type, COUNT(*) AS n FROM telecom_transactions WHERE store_id = $1 AND status = 'completed' GROUP BY service_type`,
+        [store.id]
+      );
+      setStockSoldCounts({
+        units: Number(countRows.find((r) => r.service_type === 'units')?.n ?? 0),
+        data_bundle: Number(countRows.find((r) => r.service_type === 'data_bundle')?.n ?? 0),
+      });
+      if (!active) { setBalances({}); return; }
+      const movements = await query<MovementRow>('SELECT currency_code, payment_method, direction, amount, original_amount FROM cash_movements WHERE cash_session_id = $1', [active.id]);
+      const next: Record<string, number> = {};
+      for (const code of ['USD', 'CDF'] as Currency[]) for (const method of ['cash', 'airtel_money', 'orange_money', 'mtn_momo', 'vodacom_money']) {
+        next[`${method}_${code}`] = movements.filter(m => (m.currency_code || store.currency || 'CDF') === code && m.payment_method === method)
+          .reduce((sum, m) => sum + (m.direction === 'in' ? 1 : -1) * (Number(m.original_amount || 0) || Number(m.amount || 0)), 0);
+      }
+      setBalances(next);
+    } catch (err) {
+      console.error('Erreur chargement ventes unités/Megas :', err);
+      setError(`Impossible de charger les ventes unités/Megas : ${err instanceof Error ? err.message : String(err)}`);
     }
-    setBalances(next);
   }, [user, store]);
   useEffect(() => { void load(); }, [load, dataVersion]); // recharge aussi quand les ventes des autres arrivent
 
@@ -134,7 +139,8 @@ export default function TelecomSalesPage() {
   const todayUsd = todayRows.filter(r => r.currency_code === 'USD').reduce((sum, r) => sum + Number(r.sale_amount), 0);
   const todayCdf = todayRows.filter(r => r.currency_code === 'CDF').reduce((sum, r) => sum + Number(r.sale_amount), 0);
   const margin = Number(saleAmount || 0) - Number(costAmount || 0);
-  if (!user || !store) return null;
+  if (!user) return null;
+  if (!store) return <div className="card p-6 text-center text-sm text-slate-500">Aucune boutique active n’est chargée dans la base locale.</div>;
   if (!['owner', 'manager', 'seller'].includes(user.role)) return <div className="card p-6">Accès réservé au propriétaire, au gérant et aux agents de vente.</div>;
   const canBackdate = canBackdateSale(user.role);
 
@@ -400,7 +406,7 @@ export default function TelecomSalesPage() {
         filter={statusFilter} onFilter={(v) => setStatusFilter(v as 'all' | 'completed' | 'cancelled')}
         filters={[{ value: 'all', label: 'Toutes' }, { value: 'completed', label: 'Réussies' }, { value: 'cancelled', label: 'Annulées' }]}
       />
-      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="px-4 py-2.5 text-left">Date</th><th className="px-4 py-2.5 text-left">Type / opérateur</th><th className="px-4 py-2.5 text-left">Client</th><th className="px-4 py-2.5 text-left">Vendeur</th><th className="px-4 py-2.5 text-left">Référence</th><th className="px-4 py-2.5 text-right">Coût</th><th className="px-4 py-2.5 text-right">Vente</th><th className="px-4 py-2.5 text-right">Marge</th><th className="px-4 py-2.5 text-left">Statut</th><th className="px-4 py-2.5 text-center">Action</th></tr></thead><tbody>{visibleRows.map(r => <tr key={r.id}><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(r.created_at)}</td><td className="px-4 py-2.5"><span className="font-medium text-slate-900">{r.service_type === 'units' ? 'Unités' : 'Megas / Data'}</span><div className="text-xs text-slate-500">{labelOperator(r.operator)} · {r.service_name}</div></td><td className="whitespace-nowrap px-4 py-2.5">{r.customer_name && <span className="block font-medium text-slate-900">{r.customer_name}</span>}<span className="font-mono text-xs text-slate-500">{r.customer_phone}</span></td><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600">{r.agent_name || '—'}</td><td className="px-4 py-2.5 font-mono text-xs text-slate-700">{r.reference}</td><td className="whitespace-nowrap px-4 py-2.5 text-right text-slate-600 tabular-nums">{formatCurrency(r.cost_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">{formatCurrency(r.sale_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-success-600 tabular-nums">{formatCurrency(r.sale_amount - r.cost_amount, r.currency_code)}</td><td className="px-4 py-2.5">{r.status === 'cancelled' ? <><span className="badge-error">Annulée</span>{r.cancel_reason && <div className="mt-0.5 text-xs text-slate-400">{r.cancel_reason}</div>}</> : <span className="badge-success">Réussie</span>}</td><td className="whitespace-nowrap px-4 py-2.5 text-center"><div className="inline-flex items-center gap-2"><button type="button" onClick={() => void buildTelecomReceipt(r).then(setReceipt)} className="text-xs font-semibold text-primary-700 hover:underline"><Printer className="mr-1 inline h-3.5 w-3.5"/>Reçu</button>{canBackdate && r.status !== 'cancelled' && <button type="button" onClick={() => setBackdatingRow(r)} title="Modifier la date (antidater)" className="text-xs font-semibold text-amber-700 hover:underline"><Calendar className="mr-1 inline h-3.5 w-3.5"/>Antidater</button>}{r.status === 'completed' && ['owner','manager'].includes(user.role) && <button type="button" disabled={busy} onClick={() => void cancel(r)} className="text-xs font-semibold text-error-600 hover:underline disabled:opacity-50"><Ban className="mr-1 inline h-3.5 w-3.5"/>Annuler</button>}</div></td></tr>)}{visibleRows.length === 0 && <tr><td colSpan={10} className="p-10 text-center text-sm text-slate-400">Aucune recharge à afficher.</td></tr>}</tbody></table></div></div>
+      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="px-4 py-2.5 text-left">Date</th><th className="px-4 py-2.5 text-left">Type / opérateur</th><th className="px-4 py-2.5 text-left">Client</th><th className="px-4 py-2.5 text-left">Vendeur</th><th className="px-4 py-2.5 text-left">Référence</th><th className="px-4 py-2.5 text-right">Coût</th><th className="px-4 py-2.5 text-right">Vente</th><th className="px-4 py-2.5 text-right">Marge</th><th className="px-4 py-2.5 text-left">Statut</th><th className="sticky right-0 z-10 border-l border-slate-200 bg-slate-50 px-4 py-2.5 text-center dark:border-[#212e37] dark:bg-[#162027]">Action</th></tr></thead><tbody>{visibleRows.map(r => <tr key={r.id}><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500 tabular-nums">{formatDateTime(r.created_at)}</td><td className="px-4 py-2.5"><span className="font-medium text-slate-900">{r.service_type === 'units' ? 'Unités' : 'Megas / Data'}</span><div className="text-xs text-slate-500">{labelOperator(r.operator)} · {r.service_name}</div></td><td className="whitespace-nowrap px-4 py-2.5">{r.customer_name && <span className="block font-medium text-slate-900">{r.customer_name}</span>}<span className="font-mono text-xs text-slate-500">{r.customer_phone}</span></td><td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600">{r.agent_name || '—'}</td><td className="px-4 py-2.5 font-mono text-xs text-slate-700">{r.reference}</td><td className="whitespace-nowrap px-4 py-2.5 text-right text-slate-600 tabular-nums">{formatCurrency(r.cost_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">{formatCurrency(r.sale_amount, r.currency_code)}</td><td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold text-success-600 tabular-nums">{formatCurrency(r.sale_amount - r.cost_amount, r.currency_code)}</td><td className="px-4 py-2.5">{r.status === 'cancelled' ? <><span className="badge-error">Annulée</span>{r.cancel_reason && <div className="mt-0.5 text-xs text-slate-400">{r.cancel_reason}</div>}</> : <span className="badge-success">Réussie</span>}</td><td className="sticky right-0 z-10 whitespace-nowrap border-l border-slate-200 bg-white px-3 py-2.5 text-center dark:border-[#212e37] dark:bg-[#121a20]"><div className="inline-flex items-center gap-2"><button type="button" onClick={() => void buildTelecomReceipt(r).then(setReceipt)} className="text-xs font-semibold text-primary-700 hover:underline"><Printer className="mr-1 inline h-3.5 w-3.5"/>Reçu</button>{canBackdate && r.status !== 'cancelled' && <button type="button" onClick={() => setBackdatingRow(r)} title="Modifier la date (antidater)" className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200"><Calendar className="h-3.5 w-3.5"/>Antidater</button>}{r.status === 'completed' && ['owner','manager'].includes(user.role) && <button type="button" disabled={busy} onClick={() => void cancel(r)} className="text-xs font-semibold text-error-600 hover:underline disabled:opacity-50"><Ban className="mr-1 inline h-3.5 w-3.5"/>Annuler</button>}</div></td></tr>)}{visibleRows.length === 0 && <tr><td colSpan={10} className="p-10 text-center text-sm text-slate-400">Aucune recharge à afficher.</td></tr>}</tbody></table></div></div>
     {receipt && <ServiceReceiptModal input={receipt} onClose={() => setReceipt(null)} />}
     {backdatingRow && (
       <BackdateTelecomModal

@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { TrendingUp, ShoppingBag, Wallet, Banknote, Package, Users, AlertTriangle, Receipt } from 'lucide-react';
+import { TrendingUp, ShoppingBag, Wallet, Banknote, Package, Users, AlertTriangle, Receipt, RefreshCw } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line } from 'recharts';
 import { query } from '../db/localDb';
 import { useAuth } from '../context/AuthContext';
+import { useSync } from '../context/SyncContext';
 import { formatCurrency, canSeeMargin, paymentLabel, lubumbashiDate, addDaysStr, dayStartUtc, dayEndUtc, sqlLocalDate } from '../lib/utils';
 import { MoneyCard, KpiCard } from '../components/MoneyCard';
 
@@ -58,9 +59,14 @@ export default function DashboardPage() {
   const [chartCurrency, setChartCurrency] = useState<'USD' | 'CDF'>('USD');
   const [customStart, setCustomStart] = useState(lubumbashiDate());
   const [customEnd, setCustomEnd] = useState(lubumbashiDate());
+  const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const dataVersion = useSync((s) => s.dataVersion);
 
   const loadData = useCallback(async () => {
-    if (!store) return;
+    if (!store) { setLoading(false); return; }
+    setLoadError('');
+    try {
     const storeId = store.id;
     const today = lubumbashiDate();
     const monthStart = today.substring(0, 7) + '-01';
@@ -183,11 +189,50 @@ export default function DashboardPage() {
       [storeId]
     );
     setRecentSales(recentRows.map((r) => ({ ticket: r.ticket, total: r.total, currency_code: r.currency_code, date: r.date })));
+    } catch (err) {
+      console.error('Erreur chargement tableau de bord :', err);
+      setLoadError(err instanceof Error ? err.message : 'Impossible de charger le tableau de bord.');
+    } finally {
+      setLoading(false);
+    }
   }, [store, period, customStart, customEnd, chartCurrency]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { void loadData(); }, [loadData, dataVersion]);
 
-  if (!user || !store || !kpi) return null;
+  if (!user) return null;
+  if (!store) {
+    return (
+      <div className="card p-6 text-center space-y-2">
+        <p className="font-display text-base font-bold text-slate-900">Boutique introuvable</p>
+        <p className="text-sm text-slate-500">Aucune boutique active n’est chargée dans la base locale.</p>
+      </div>
+    );
+  }
+  if (loadError) {
+    return (
+      <div className="card p-6 text-center space-y-3" role="alert">
+        <AlertTriangle className="mx-auto h-7 w-7 text-error-600" />
+        <p className="font-display text-base font-bold text-slate-900">Impossible de charger le tableau de bord</p>
+        <p className="text-sm text-slate-500">{loadError}</p>
+        <button type="button" onClick={() => { setLoading(true); void loadData(); }} className="btn-primary mx-auto">
+          <RefreshCw className="h-4 w-4" /> Réessayer
+        </button>
+      </div>
+    );
+  }
+  if (!kpi || loading) {
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Chargement du tableau de bord">
+        <div className="skeleton h-8 w-56" />
+        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
+          {[0, 1, 2].map((i) => <div key={i} className="skeleton h-28" />)}
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {[0, 1, 2, 3, 4].map((i) => <div key={i} className="skeleton h-20" />)}
+        </div>
+      </div>
+    );
+  }
   const showMargin = canSeeMargin(user.role);
   const currency = store.currency;
   const chartDecimals = chartCurrency === 'CDF' ? 0 : 2;

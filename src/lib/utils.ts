@@ -24,14 +24,17 @@ export function formatNumber(n: number, decimals: number = 0): string {
  */
 export const APP_TIME_ZONE = 'Africa/Lubumbashi';
 const APP_UTC_OFFSET_HOURS = 2;
-/** Fragment SQL : jour (AAAA-MM-JJ) de Lubumbashi d'une colonne texte stockée en UTC. */
-export const sqlLocalDate = (column: string): string => `substr((${column}::timestamp + INTERVAL '${APP_UTC_OFFSET_HOURS} hours')::text, 1, 10)`;
+/** Fragment SQL : jour (AAAA-MM-JJ) de Lubumbashi d'une colonne texte stockée en UTC (tolère les chaînes vides ou invalides). */
+export const sqlLocalDate = (column: string): string =>
+  `CASE WHEN ${column} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}([ T][0-9]{2}:[0-9]{2})?' THEN substr((substring(${column} from 1 for 19)::timestamp + INTERVAL '${APP_UTC_OFFSET_HOURS} hours')::text, 1, 10) ELSE '' END`;
 
 const NAIVE_DATETIME = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$/;
 
 /** Interprète une date stockée : sans fuseau explicite, elle est en UTC (et non dans le fuseau de l'appareil). */
-export function parseStoredDate(value: string | Date): Date {
+export function parseStoredDate(value: string | Date | null | undefined): Date {
+  if (!value) return new Date(NaN);
   if (value instanceof Date) return value;
+  if (typeof value !== 'string') return new Date(String(value));
   const m = NAIVE_DATETIME.exec(value.trim());
   if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0)));
   return new Date(value);
