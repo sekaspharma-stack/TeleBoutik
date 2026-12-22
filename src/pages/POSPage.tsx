@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Search, Scan, Trash2, ShoppingCart, User, UserCheck, Users, X, Plus, Minus, Check, Phone, Wallet, AlertCircle, Tag, ChevronRight, Eye, ArrowLeft } from 'lucide-react';
+import { Search, Scan, Trash2, ShoppingCart, User, UserCheck, Users, X, Plus, Minus, Check, Phone, Wallet, AlertCircle, Tag, ChevronRight, Eye, ArrowLeft, Calendar } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { useCart, type CartItem } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
@@ -10,7 +10,7 @@ import { approveSensitiveAction } from '../db/operations';
 import { addAuditLog, addSyncOp } from '../db/audit';
 import { findExistingImei, findSoldSaleForImei } from '../db/imeiLookup';
 import { generateId, now, execute } from '../db/localDb';
-import { formatCurrency, formatDateTime, paymentLabel, maxDiscount, lifecycleLabel } from '../lib/utils';
+import { formatCurrency, formatDateTime, paymentLabel, maxDiscount, lifecycleLabel, canBackdateSale, toLubumbashiDateTimeInput, fromLubumbashiDateTimeInput, parseStoredDate } from '../lib/utils';
 import type { Product, ProductVariant, ImeiUnit, Customer, SalePayment, Store } from '../types';
 import TicketModal from '../components/TicketModal';
 import LoadingButton from '../components/LoadingButton';
@@ -815,7 +815,7 @@ export default function POSPage() {
           onClose={() => { setShowPayment(false); setPaymentError(''); }}
           saleRate={saleRate}
           exchangeRate={exchangeRate}
-          onComplete={async ({ payments, changeCurrency, changeAmount }) => {
+          onComplete={async ({ payments, changeCurrency, changeAmount, saleDate, backdateReason }) => {
             if (saleInFlight.current) return;
             if (!activeSessionId.current && !cashSession?.id) { setPaymentError('Aucune caisse ouverte. Ferme cette fenêtre puis ouvre la caisse.'); return; }
             saleInFlight.current = true;
@@ -861,6 +861,8 @@ export default function POSPage() {
                   exchange_rate_buy: exchangeRate || 1,
                   change_currency: changeCurrency,
                   change_amount: changeAmount,
+                  sale_date: saleDate ?? null,
+                  backdate_reason: backdateReason ?? null,
                 },
                 user,
                 store,
@@ -889,6 +891,7 @@ export default function POSPage() {
           currency={currency}
           decimals={decimals}
           customerLabel={cart.customerName.trim() || 'Client comptoir'}
+          canBackdate={canBackdateSale(user.role)}
           loading={loading}
           dualCurrency={currency === 'USD'}
         />
@@ -932,6 +935,7 @@ function PaymentModal({
   currency,
   decimals,
   customerLabel,
+  canBackdate,
   loading,
   saleRate,
   exchangeRate,
@@ -939,7 +943,7 @@ function PaymentModal({
 }: {
   error?: string;
   onClose: () => void;
-  onComplete: (result: { payments: Array<{ payment_method: SalePayment['payment_method']; amount: number; reference: string | null; currency_code: string; original_amount: number; applied_rate: number }>; changeCurrency: string; changeAmount: number }) => void | Promise<void>;
+  onComplete: (result: { payments: Array<{ payment_method: SalePayment['payment_method']; amount: number; reference: string | null; currency_code: string; original_amount: number; applied_rate: number }>; changeCurrency: string; changeAmount: number; saleDate?: string; backdateReason?: string }) => void | Promise<void>;
   store: Store;
   sellerName: string;
   items: CartItem[];
@@ -950,6 +954,7 @@ function PaymentModal({
   currency: string;
   decimals: number;
   customerLabel: string;
+  canBackdate: boolean;
   loading: boolean;
   saleRate: number;
   exchangeRate: number;
@@ -959,6 +964,9 @@ function PaymentModal({
   const [storeLogo, setStoreLogo] = useState('');
   const [rccm, setRccm] = useState('');
   const [previewDate] = useState(() => formatDateTime(new Date().toISOString()));
+  const [backdateEnabled, setBackdateEnabled] = useState(false);
+  const [customDateInput, setCustomDateInput] = useState(() => toLubumbashiDateTimeInput());
+  const [backdateReason, setBackdateReason] = useState('');
   const [methods, setMethods] = useState<Array<{ payment_method: string; amount: string; reference: string; currency_code: string }>>([
     { payment_method: 'cash', amount: total.toFixed(decimals), reference: '', currency_code: currency },
   ]);
@@ -977,6 +985,20 @@ function PaymentModal({
     return () => { alive = false; };
   }, []);
 
+  const customUtcDate = (() => {
+    if (!backdateEnabled) return null;
+    try {
+      const utc = fromLubumbashiDateTimeInput(customDateInput);
+      const ms = parseStoredDate(utc).getTime();
+      if (Number.isNaN(ms) || ms > Date.now() + 120000 || new Date(ms).getUTCFullYear() < 2000) return null;
+      return utc;
+    } catch {
+      return null;
+    }
+  })();
+  const backdateValid = !backdateEnabled || (Boolean(customUtcDate) && backdateReason.trim().length > 0);
+  const effectivePreviewDate = customUtcDate ? formatDateTime(customUtcDate) : previewDate;
+
   const validRates = saleRate > 0 && exchangeRate > 0 && exchangeRate < saleRate;
   const paidTotal = methods.reduce((sum, m) => { const amount = parseFloat(m.amount) || 0; return sum + (dualCurrency && m.currency_code === 'CDF' && validRates ? amount / saleRate : amount); }, 0);
   const remaining = total - paidTotal;
@@ -994,7 +1016,8 @@ function PaymentModal({
     remaining > 0.01 ||
     (remaining < -0.01 && (methods.length !== 1 || methods[0].payment_method !== 'cash')) ||
     (dualCurrency && !validRates) ||
-    !methods.some((m) => (parseFloat(m.amount) || 0) > 0)
+    !methods.some((m) => (parseFloat(m.amount) || 0) > 0) ||
+    !backdateValid
   );
 
   const addMethod = () => {
@@ -1031,7 +1054,13 @@ function PaymentModal({
 
   const handleConfirm = async () => {
     if (preparedPayments.length === 0) return;
-    return onComplete({ payments: preparedPayments, changeCurrency, changeAmount: cashChange });
+    return onComplete({
+      payments: preparedPayments,
+      changeCurrency,
+      changeAmount: cashChange,
+      saleDate: backdateEnabled && customUtcDate ? customUtcDate : undefined,
+      backdateReason: backdateEnabled ? backdateReason.trim() : undefined,
+    });
   };
 
   // Formats identiques au ticket final (TicketModal)
@@ -1142,6 +1171,48 @@ function PaymentModal({
               </button>
             )}
 
+            {canBackdate && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-semibold text-slate-800">
+                  <span className="flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5 text-amber-600" />
+                    Antidater la facture (Propriétaire)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={backdateEnabled}
+                    onChange={(e) => setBackdateEnabled(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-primary-600"
+                  />
+                </label>
+                {backdateEnabled && (
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="datetime-local"
+                      value={customDateInput}
+                      max={toLubumbashiDateTimeInput()}
+                      onChange={(e) => setCustomDateInput(e.target.value)}
+                      aria-label="Date et heure personnalisées de la facture"
+                      className="input tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      value={backdateReason}
+                      onChange={(e) => setBackdateReason(e.target.value)}
+                      placeholder="Motif obligatoire (ex. Facture du mois passé)"
+                      maxLength={200}
+                      className="input"
+                    />
+                    {!backdateValid && (
+                      <p className="text-[11px] font-medium text-amber-800">
+                        Choisissez une date valide et indiquez le motif pour continuer.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3">
               <p className="text-sm font-medium text-slate-600 tabular-nums">
                 {remaining > 0
@@ -1166,6 +1237,7 @@ function PaymentModal({
             <div className="overflow-y-auto p-4 space-y-3">
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900" role="status">
                 Aperçu avant validation : la vente n’est pas encore enregistrée. Après validation, tu pourras imprimer ou partager le ticket.
+                {backdateEnabled && <span className="mt-1 block font-semibold">Date personnalisée appliquée : {effectivePreviewDate}</span>}
               </div>
 
               {/* Aperçu papier identique au reçu final (toujours fond blanc / texte noir) */}
@@ -1195,7 +1267,7 @@ function PaymentModal({
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                   <span style={{ color: '#444' }}>Date :</span>
-                  <span style={{ color: '#444' }}>{previewDate}</span>
+                  <span style={{ color: '#444' }}>{effectivePreviewDate}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                   <span style={{ color: '#444' }}>Vendeur :</span>

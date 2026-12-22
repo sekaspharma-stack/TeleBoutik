@@ -199,7 +199,7 @@ async function syncEntity(entity: string, operation: string, recordId: string, r
 
   switch (entity) {
     case 'sales':
-      if (operation === 'insert') {
+      if (operation === 'insert' || operation === 'update') {
         await upsertSale(recordId, data as Sale);
       } else if (operation === 'cancel') {
         await cancelSaleCloud(recordId);

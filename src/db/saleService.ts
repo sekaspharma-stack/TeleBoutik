@@ -1,7 +1,7 @@
 import { query, queryOne, generateId, now, withLocalTransaction, type LocalTx } from './localDb';
 import { addAuditLog, addSyncOp } from './audit';
 import type { User, Store, Sale, SaleLine, SalePayment } from '../types';
-import { maxDiscount } from '../lib/utils';
+import { maxDiscount, parseStoredDate } from '../lib/utils';
 import { nextTicketNumber } from './ticketNumber';
 import { buildReceiptSeal } from '../lib/receipt';
 
@@ -41,6 +41,9 @@ export interface CompleteSaleInput {
   exchange_rate_buy?: number;
   change_currency?: string;
   change_amount?: number;
+  /** Date personnalisée (UTC 'AAAA-MM-JJ HH:MM:SS') réservée au propriétaire pour antidater une facture. */
+  sale_date?: string | null;
+  backdate_reason?: string | null;
 }
 
 export async function completeSale(
@@ -295,10 +298,32 @@ async function completeSaleInTransaction(
     if (changeBase > cashTotal + EPS) throw new Error('La monnaie rendue dépasse les espèces encaissées.');
   }
 
+  const requestedSaleDate = (input.sale_date ?? '').trim();
+  const isBackdated = requestedSaleDate.length > 0;
+  let saleDate = now();
+  if (isBackdated) {
+    if (user.role !== 'owner') {
+      throw new Error('Seul le propriétaire est autorisé à antidater une facture.');
+    }
+    const parsed = parseStoredDate(requestedSaleDate);
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(requestedSaleDate) || Number.isNaN(parsed.getTime())) {
+      throw new Error('Date de vente personnalisée invalide.');
+    }
+    if (parsed.getUTCFullYear() < 2000) {
+      throw new Error('La date de la facture doit être postérieure à l’an 2000.');
+    }
+    if (parsed.getTime() > Date.now() + 120000) {
+      throw new Error('Une facture ne peut pas être postdatée dans le futur.');
+    }
+    if (!input.backdate_reason?.trim()) {
+      throw new Error('Indiquez un motif pour antidater cette facture.');
+    }
+    saleDate = requestedSaleDate;
+  }
+
   const saleId = generateId();
   // Numéro séquentiel par jour et par appareil (ex. 20261029-K7M-0042), attribué dans la transaction de la vente.
-  const ticketNumber = await nextTicketNumber(tx);
-  const saleDate = now();
+  const ticketNumber = await nextTicketNumber(tx, parseStoredDate(saleDate));
   const saleCurrency = input.currency_code ?? store.currency;
   const changeCurrency = input.change_currency ?? store.currency;
   // Paiements tels qu'ils seront écrits en base (mêmes valeurs par défaut) : ils entrent dans le sceau du reçu.
@@ -423,14 +448,14 @@ async function completeSaleInTransaction(
     await execute(
       `INSERT INTO journal_entries (id, date, account_debit, account_credit, amount, description, reference_type, reference_id, user_id, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, 'sale', $7, $8, $9)`,
-      [generateId(), now(), debitAccount, ACCOUNT_SALES, amount, description, saleId, user.id, now()]
+      [generateId(), saleDate, debitAccount, ACCOUNT_SALES, amount, description, saleId, user.id, now()]
     );
   }
 
   await execute(
     `INSERT INTO journal_entries (id, date, account_debit, account_credit, amount, description, reference_type, reference_id, user_id, created_at)
      VALUES ($1, $2, 'COGS', 'Stock', $3, $4, 'sale', $5, $6, $7)`,
-    [generateId(), now(), totalCost, `Coût marchandises vendues ticket ${ticketNumber}`, saleId, user.id, now()]
+    [generateId(), saleDate, totalCost, `Coût marchandises vendues ticket ${ticketNumber}`, saleId, user.id, now()]
   );
 
   const saleData: Sale = {
@@ -457,10 +482,139 @@ async function completeSaleInTransaction(
     receipt_hash: seal.hash,
   };
 
-  await addAuditLog(user, 'sale', 'create', null, saleData, tx);
+  await addAuditLog(
+    user,
+    'sale',
+    'create',
+    null,
+    isBackdated ? { ...saleData, backdated: true, backdate_reason: input.backdate_reason?.trim() } : saleData,
+    tx
+  );
   await addSyncOp('sales', 'insert', saleId, saleData, tx);
 
   return saleData;
+}
+
+/**
+ * Permet au propriétaire de modifier la date d'une facture déjà émise (ex. régularisation du mois passé)
+ * en recalculant le sceau TB2 pour préserver son authenticité et en gardant une trace d'audit.
+ */
+export async function backdateSale(
+  saleId: string,
+  newSaleDate: string,
+  reason: string,
+  user: User
+): Promise<Sale> {
+  return withLocalTransaction((tx) => backdateSaleInTransaction(tx, saleId, newSaleDate, reason, user));
+}
+
+async function backdateSaleInTransaction(
+  tx: LocalTx,
+  saleId: string,
+  newSaleDate: string,
+  reason: string,
+  userArg: User
+): Promise<Sale> {
+  const { query, queryOne, execute } = tx;
+  if (!reason?.trim()) throw new Error('Le motif de modification de la date est obligatoire.');
+
+  const dbUser = await queryOne<{ role: User['role']; active: boolean }>('SELECT role, active FROM users WHERE id = $1', [userArg.id]);
+  if (dbUser && !dbUser.active) throw new Error('Cet utilisateur est désactivé.');
+  const user: User = dbUser ? { ...userArg, role: dbUser.role } : userArg;
+  if (user.role !== 'owner') {
+    throw new Error('Seul le propriétaire est autorisé à antidater un ticket déjà émis.');
+  }
+
+  const sale = await queryOne<Sale>('SELECT * FROM sales WHERE id = $1', [saleId]);
+  if (!sale) throw new Error('Vente introuvable.');
+  if (sale.status === 'cancelled') {
+    throw new Error('Une vente annulée ne peut pas être antidatée.');
+  }
+
+  const normalizedDate = newSaleDate.trim();
+  const parsed = parseStoredDate(normalizedDate);
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(normalizedDate) || Number.isNaN(parsed.getTime())) {
+    throw new Error('Date et heure invalides.');
+  }
+  if (parsed.getUTCFullYear() < 2000) {
+    throw new Error('La date du ticket doit être postérieure à l’an 2000.');
+  }
+  if (parsed.getTime() > Date.now() + 120000) {
+    throw new Error('Un ticket ne peut pas être daté dans le futur.');
+  }
+  if (normalizedDate === sale.sale_date) {
+    throw new Error('La nouvelle date est identique à la date actuelle du ticket.');
+  }
+
+  const lines = await query<SaleLine>('SELECT * FROM sale_lines WHERE sale_id = $1', [saleId]);
+  const payments = await query<SalePayment>('SELECT * FROM sale_payments WHERE sale_id = $1', [saleId]);
+
+  const seal = await buildReceiptSeal(
+    {
+      id: sale.id,
+      ticket_number: sale.ticket_number,
+      store_id: sale.store_id,
+      sale_date: normalizedDate,
+      subtotal: Number(sale.subtotal),
+      discount: Number(sale.discount),
+      tax_amount: Number(sale.tax_amount),
+      total: Number(sale.total),
+      currency_code: sale.currency_code,
+      customer_id: sale.customer_id ?? null,
+      user_id: sale.user_id,
+      exchange_rate: Number(sale.exchange_rate ?? 1),
+      exchange_rate_buy: Number(sale.exchange_rate_buy ?? 1),
+      change_currency: sale.change_currency ?? sale.currency_code,
+      change_amount: Number(sale.change_amount ?? 0),
+    },
+    lines.map((l) => ({
+      variant_id: l.variant_id,
+      imei_unit_id: l.imei_unit_id,
+      quantity: Number(l.quantity),
+      unit_price: Number(l.unit_price),
+      line_total: Number(l.line_total),
+    })),
+    payments.map((p) => ({
+      payment_method: p.payment_method,
+      amount: Number(p.amount),
+      reference: p.reference ?? null,
+      currency_code: p.currency_code ?? sale.currency_code,
+      original_amount: Number(p.original_amount ?? p.amount),
+      applied_rate: Number(p.applied_rate ?? 1),
+    }))
+  );
+
+  await execute(
+    'UPDATE sales SET sale_date = $1, receipt_ref = $2, receipt_hash = $3 WHERE id = $4',
+    [normalizedDate, seal.ref, seal.hash, saleId]
+  );
+  await execute(
+    "UPDATE journal_entries SET date = $1 WHERE reference_type = 'sale' AND reference_id = $2",
+    [normalizedDate, saleId]
+  );
+  await execute(
+    "UPDATE customer_debt_ledger SET due_date = ($1::date + INTERVAL '30 days')::date::text WHERE sale_id = $2 AND entry_type = 'debt'",
+    [normalizedDate.slice(0, 10), saleId]
+  );
+
+  const updatedSale: Sale = {
+    ...sale,
+    sale_date: normalizedDate,
+    receipt_ref: seal.ref,
+    receipt_hash: seal.hash,
+  };
+
+  await addAuditLog(
+    user,
+    'sale',
+    'backdate',
+    sale,
+    { ...updatedSale, previous_sale_date: sale.sale_date, reason: reason.trim() },
+    tx
+  );
+  await addSyncOp('sales', 'update', saleId, updatedSale, tx);
+
+  return updatedSale;
 }
 
 export interface CancelSaleResult {

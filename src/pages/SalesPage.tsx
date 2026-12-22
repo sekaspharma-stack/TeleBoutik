@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Search, Receipt, Eye, X, Ban, ScanLine, ShieldCheck, ShieldAlert, ShieldQuestion, FileText } from 'lucide-react';
+import { Search, Receipt, Eye, X, Ban, ScanLine, ShieldCheck, ShieldAlert, ShieldQuestion, FileText, Calendar } from 'lucide-react';
 import { query } from '../db/localDb';
 import { useAuth } from '../context/AuthContext';
-import { formatCurrency, formatDate, todayStr, formatDateTime, paymentLabel, canSeeMargin, canCancelSale } from '../lib/utils';
-import { cancelSale, getSaleLines, getSalePayments } from '../db/saleService';
+import { formatCurrency, formatDate, todayStr, formatDateTime, paymentLabel, canSeeMargin, canCancelSale, canBackdateSale, toLubumbashiDateTimeInput, fromLubumbashiDateTimeInput } from '../lib/utils';
+import { cancelSale, backdateSale, getSaleLines, getSalePayments } from '../db/saleService';
 import { approveOwnerSensitiveAction } from '../db/operations';
 import type { Sale, SaleLine, SalePayment } from '../types';
 import TicketModal from '../components/TicketModal';
@@ -20,6 +20,7 @@ export default function SalesPage() {
   const [checkInput, setCheckInput] = useState('');
   const [checkResult, setCheckResult] = useState<ReceiptVerification | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [backdatingSale, setBackdatingSale] = useState<Sale | null>(null);
 
   const loadSales = useCallback(async () => {
     if (!store) return;
@@ -41,6 +42,7 @@ export default function SalesPage() {
   if (!user || !store) return null;
   const showMargin = canSeeMargin(user.role);
   const canCancel = canCancelSale(user.role);
+  const canBackdate = canBackdateSale(user.role);
   const currency = store.currency;
   const decimals = store.currency_decimals;
 
@@ -162,6 +164,17 @@ export default function SalesPage() {
                     <button type="button" onClick={() => setSelected(sale.id)} title="Détail de la vente" aria-label="Détail de la vente" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-primary-600">
                       <Eye className="w-4 h-4" />
                     </button>
+                    {canBackdate && sale.status !== 'cancelled' && (
+                      <button
+                        type="button"
+                        onClick={() => setBackdatingSale(sale)}
+                        title="Modifier la date (antidater)"
+                        aria-label="Modifier la date du ticket"
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-amber-700"
+                      >
+                        <Calendar className="w-4 h-4" />
+                      </button>
+                    )}
                     {canCancel && sale.status === 'completed' && (
                       <button
                         type="button"
@@ -208,9 +221,25 @@ export default function SalesPage() {
       </div>
 
       {selected && (
-        <SaleDetailModal saleId={selected} onClose={() => setSelected(null)} />
+        <SaleDetailModal
+          saleId={selected}
+          onClose={() => setSelected(null)}
+          onBackdate={canBackdate ? (s) => { setSelected(null); setBackdatingSale(s); } : undefined}
+        />
       )}
       {receiptId && <TicketModal saleId={receiptId} mode="view" onClose={() => setReceiptId(null)} />}
+      {backdatingSale && (
+        <BackdateSaleModal
+          sale={backdatingSale}
+          onClose={() => setBackdatingSale(null)}
+          onSaved={async (openReceipt) => {
+            const updatedId = backdatingSale.id;
+            setBackdatingSale(null);
+            await loadSales();
+            if (openReceipt) setReceiptId(updatedId);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -242,7 +271,7 @@ function VerificationResult({ result, onOpen }: { result: ReceiptVerification; o
   );
 }
 
-function SaleDetailModal({ saleId, onClose }: { saleId: string; onClose: () => void }) {
+function SaleDetailModal({ saleId, onClose, onBackdate }: { saleId: string; onClose: () => void; onBackdate?: (sale: Sale) => void }) {
   const { store, user } = useAuth();
   const [sale, setSale] = useState<Sale | null>(null);
   const [lines, setLines] = useState<SaleLine[]>([]);
@@ -289,7 +318,18 @@ function SaleDetailModal({ saleId, onClose }: { saleId: string; onClose: () => v
         </div>
         <div className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-            <span className="tabular-nums">{formatDateTime(sale.sale_date)}</span>
+            <div className="flex items-center gap-2">
+              <span className="tabular-nums">{formatDateTime(sale.sale_date)}</span>
+              {onBackdate && sale.status !== 'cancelled' && (
+                <button
+                  type="button"
+                  onClick={() => onBackdate(sale)}
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  <Calendar className="h-3 w-3" /> Antidater
+                </button>
+              )}
+            </div>
             <span className="font-semibold text-slate-800">Client : {customerLabel}</span>
           </div>
           <table className="w-full text-sm">
@@ -339,3 +379,123 @@ function SaleDetailModal({ saleId, onClose }: { saleId: string; onClose: () => v
     </div>
   );
 }
+
+function BackdateSaleModal({
+  sale,
+  onClose,
+  onSaved,
+}: {
+  sale: Sale;
+  onClose: () => void;
+  onSaved: (openReceipt: boolean) => void | Promise<void>;
+}) {
+  const { user, store } = useAuth();
+  const [dateInput, setDateInput] = useState(() => toLubumbashiDateTimeInput(sale.sale_date));
+  const [reason, setReason] = useState('');
+  const [openReceiptAfter, setOpenReceiptAfter] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const maxDateInput = toLubumbashiDateTimeInput();
+  const cur = sale.currency_code || store?.currency || 'USD';
+
+  const handleSave = async () => {
+    if (!user) return;
+    setError('');
+    setSaving(true);
+    try {
+      const utcDate = fromLubumbashiDateTimeInput(dateInput);
+      await backdateSale(sale.id, utcDate, reason, user);
+      await onSaved(openReceiptAfter);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossible de modifier la date du ticket.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] animate-fade-in" onClick={() => { if (!saving) onClose(); }}>
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-scale-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900">Antidater le ticket</h2>
+            <p className="font-mono text-xs text-slate-500">{sale.ticket_number}</p>
+          </div>
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Fermer" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Client :</span>
+              <strong className="text-slate-900">{sale.customer_name || 'Client comptoir'}</strong>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Date actuelle :</span>
+              <span className="font-semibold text-slate-800 tabular-nums">{formatDateTime(sale.sale_date)}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Total :</span>
+              <span className="font-bold text-slate-900 tabular-nums">{formatCurrency(sale.total, cur, cur === 'CDF' ? 0 : 2)}</span>
+            </div>
+          </div>
+
+          <div>
+            <label className="label">Nouvelle date et heure de la facture</label>
+            <input
+              type="datetime-local"
+              value={dateInput}
+              max={maxDateInput}
+              onChange={(e) => { setDateInput(e.target.value); setError(''); }}
+              className="input tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label className="label">Motif obligatoire (enregistré dans l’audit)</label>
+            <input
+              type="text"
+              value={reason}
+              onChange={(e) => { setReason(e.target.value); setError(''); }}
+              placeholder="Ex. Facture du mois passé à envoyer au client"
+              maxLength={200}
+              className="input"
+            />
+          </div>
+
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+            Réservé au propriétaire : le sceau d’authenticité du ticket sera recalculé avec la nouvelle date et cette opération restera tracée dans l’audit.
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={openReceiptAfter}
+              onChange={(e) => setOpenReceiptAfter(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-primary-600"
+            />
+            Ouvrir la facture / le reçu juste après pour l’envoyer ou l’imprimer
+          </label>
+
+          {error && <p className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs font-medium text-red-700" role="alert">{error}</p>}
+
+          <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+            <button type="button" onClick={onClose} disabled={saving} className="btn-secondary">Annuler</button>
+            <LoadingButton
+              onClick={handleSave}
+              loading={saving}
+              loadingText="Enregistrement…"
+              disabled={!dateInput || !reason.trim()}
+              className="btn-primary"
+            >
+              Enregistrer la date
+            </LoadingButton>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+

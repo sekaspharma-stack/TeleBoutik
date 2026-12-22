@@ -90,6 +90,33 @@ export function dayEndUtc(dateStr: string): string {
   return toStoredUtc(Date.UTC(y, m - 1, d, 23, 59, 59) - APP_UTC_OFFSET_HOURS * 3600000);
 }
 
+/** Formate une date stockée (UTC) pour un champ <input type="datetime-local"> en heure de Lubumbashi (UTC+2). */
+export function toLubumbashiDateTimeInput(date: string | Date = new Date()): string {
+  const d = parseStoredDate(date);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = zonedParts(d);
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
+/** Convertit une valeur <input type="datetime-local"> (heure de Lubumbashi) en date stockée UTC 'AAAA-MM-JJ HH:MM:SS'. */
+export function fromLubumbashiDateTimeInput(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+  if (!m) throw new Error('Format de date et heure invalide.');
+  const [, y, mo, d, h, mi, s = '00'] = m;
+  const utcMs = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s) - APP_UTC_OFFSET_HOURS * 3600000;
+  const check = new Date(utcMs + APP_UTC_OFFSET_HOURS * 3600000);
+  if (
+    check.getUTCFullYear() !== +y ||
+    check.getUTCMonth() + 1 !== +mo ||
+    check.getUTCDate() !== +d ||
+    check.getUTCHours() !== +h ||
+    check.getUTCMinutes() !== +mi
+  ) {
+    throw new Error('Date ou heure invalide.');
+  }
+  return toStoredUtc(utcMs);
+}
+
 // Les numéros de ticket sont attribués par db/ticketNumber.ts (séquentiel par jour et par appareil).
 
 export function generateBarcode(): string {
@@ -196,6 +223,10 @@ export function canEditPurchases(role: string): boolean {
 
 export function canCancelSale(role: string): boolean {
   return role === 'owner' || role === 'manager';
+}
+
+export function canBackdateSale(role: string): boolean {
+  return role === 'owner';
 }
 
 export function canManageUsers(role: string): boolean {
